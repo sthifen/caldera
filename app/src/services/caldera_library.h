@@ -19,8 +19,16 @@ typedef struct sl_caldera_settings {
     bool fec;
 } sl_caldera_settings;
 
+/* Ajustes de la PC para la pantalla de Ajustes de Caldera (/api/config). */
+typedef struct sl_caldera_config {
+    bool valid, close, fps;
+    int wowlan; /* -1 no aplica (sin WiFi), 0 apagado, 1 activado */
+    uint32_t grace, width, height, hz;
+} sl_caldera_config;
+
 typedef struct sl_caldera_library {
     sl_caldera_settings settings;
+    sl_caldera_config config;
     uint64_t revision; /* Sube con cada lista nueva; 0 = nunca llegó. */
     uint64_t host_id;  /* PC a la que pertenece la lista. */
     int count;
@@ -33,9 +41,12 @@ typedef enum sl_caldera_request {
     SL_CALDERA_REQ_INSTALL,
     SL_CALDERA_REQ_SUSPEND,
     SL_CALDERA_REQ_WAKE,
-    SL_CALDERA_REQ_FPS
+    SL_CALDERA_REQ_FPS,
+    SL_CALDERA_REQ_CONFIG,  /* POST /api/config?<arg> */
+    SL_CALDERA_REQ_RESTART  /* reinicia el Modo Switch en la PC */
 } sl_caldera_request;
 
 /* Parsea el TSV de /api/library. Devuelve el número de juegos leídos. */
+bool sl_caldera_parse_config(const char *text, size_t size, sl_caldera_config *out);
 bool sl_caldera_parse_settings(const char *text, size_t size, sl_caldera_settings *out);
 int sl_caldera_parse(const char *tsv, size_t size, sl_caldera_game *out, int capacity);

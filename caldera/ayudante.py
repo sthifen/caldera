@@ -11,6 +11,9 @@ Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
   POST /api/fps                prende/apaga el contador de FPS (MangoHud en el juego)
   POST /api/reload             vuelve a leer ajustes.json (contador de FPS)
   GET  /api/settings           ajustes de transmisión para la Switch (rev=0: no sincronizar)
+  GET  /api/config             ajustes de la PC para la pantalla de Ajustes de la Switch
+  POST /api/config?k=v&…       cambia ajustes desde la Switch (devuelve /api/config)
+  POST /api/modo-switch        reinicia el Modo Switch (aplica la pantalla virtual)
   POST /api/stop               cierra los juegos abiertos
 
 Además vigila el log de Remote Play: si la Switch se desconecta y no vuelve en
@@ -214,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data, "image/jpeg") if data else self._send(404)
             if self.path == "/api/settings":
                 return self._send(200, self.settings_text().encode())
+            if self.path == "/api/config":
+                return self._send(200, config_text().encode())
             if self.path == "/api/status":
                 body = f"fps={1 if fps_on() else 0}\nport={PORT}\n"
                 return self._send(200, body.encode())
@@ -244,6 +249,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, b"ok\n")
             if self.path == "/api/stop":
                 return self._send(200, f"{stop_games()}\n".encode())
+            if self.path.startswith("/api/config?"):
+                cambiar_config(self.path.split("?", 1)[1])
+                return self._send(200, config_text().encode())
+            if self.path == "/api/modo-switch":
+                say("reiniciando el Modo Switch (pedido por la Switch)")
+                self._send(200, b"ok\n")
+                threading.Timer(1.0, reiniciar_modo_switch).start()
+                return
             if self.path == "/api/reload":
                 write_fps(fps_on())
                 return self._send(200, b"ok\n")
@@ -300,6 +313,85 @@ def toggle_fps():
     on = not fps_on()
     write_fps(on)
     return on
+
+
+# --- Ajustes desde la Switch --------------------------------------------------
+
+def guardar_ajustes(cfg):
+    AJUSTES.parent.mkdir(parents=True, exist_ok=True)
+    tmp = AJUSTES.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    tmp.replace(AJUSTES)
+
+
+def wowlan():
+    """None si no es WiFi; si no, True/False según la conexión activa."""
+    dev = net_info().get("dev", "")
+    if not dev or not os.path.exists(f"/sys/class/net/{dev}/wireless"):
+        return None, dev, ""
+    con = subprocess.run(["nmcli", "-t", "-g", "GENERAL.CONNECTION", "device", "show", dev],
+                         capture_output=True, text=True).stdout.strip()
+    v = subprocess.run(["nmcli", "-t", "-g", "802-11-wireless.wake-on-wlan", "connection", "show", con],
+                       capture_output=True, text=True).stdout.strip()
+    try:
+        n = int(v.split()[0], 16) if v else 0
+    except ValueError:
+        n = 0
+    return ("magic" in v or bool(n & 0x8)), dev, con
+
+
+def config_text():
+    c = ajustes()
+    w, _, _ = wowlan()
+    p = c["pantalla"]
+    return (f"close={1 if c['cerrar_al_salir'] else 0}\ngrace={int(c['gracia'])}\n"
+            f"width={int(p['ancho'])}\nheight={int(p['alto'])}\nhz={int(p['hz'])}\n"
+            f"fps={1 if fps_on() else 0}\nwowlan={-1 if w is None else int(w)}\n")
+
+
+def cambiar_config(query):
+    from urllib.parse import parse_qs
+    q = {k: v[-1] for k, v in parse_qs(query).items()}
+    c = ajustes()
+    antes = (c["calidad"], c["bitrate"], c["fec"], c["resolucion"])
+    entero = lambda k, lo, hi: max(lo, min(hi, int(q[k])))
+    if "cerrar" in q:
+        c["cerrar_al_salir"] = q["cerrar"] == "1"
+    if "gracia" in q:
+        c["gracia"] = entero("gracia", 5, 600)
+    if "ancho" in q and "alto" in q:
+        c["pantalla"]["ancho"] = entero("ancho", 640, 3840)
+        c["pantalla"]["alto"] = entero("alto", 360, 2160)
+    if "hz" in q:
+        c["pantalla"]["hz"] = 30 if q["hz"] == "30" else 60
+    if "calidad" in q:
+        c["calidad"] = entero("calidad", 0, 2)
+    if "bitrate" in q:
+        c["bitrate"] = int(q["bitrate"])
+    if "fec" in q:
+        c["fec"] = q["fec"] == "1"
+    if "resolucion" in q:
+        c["resolucion"] = entero("resolucion", 0, 2)
+    if "perfil" in q:
+        c["perfil"] = q["perfil"][:20]
+    if (c["calidad"], c["bitrate"], c["fec"], c["resolucion"]) != antes:
+        c["rev"] = int(c.get("rev", 1)) + 1
+    guardar_ajustes(c)
+    if "fps" in q:
+        write_fps(q["fps"] == "1")
+    if "wowlan" in q:
+        _, dev, con = wowlan()
+        if con:
+            subprocess.run(["nmcli", "connection", "modify", con, "802-11-wireless.wake-on-wlan",
+                            "magic" if q["wowlan"] == "1" else "default"], capture_output=True)
+            subprocess.run(["nmcli", "device", "reapply", dev], capture_output=True)
+    say("ajustes desde la Switch:", ", ".join(f"{k}={v}" for k, v in q.items()))
+
+
+def reiniciar_modo_switch():
+    script = str(Path.home() / ".local/bin/modo-switch")
+    subprocess.run(["systemctl", "--user", "stop", "modo-switch.service"], capture_output=True)
+    subprocess.run(["systemd-run", "--user", "--unit=modo-switch", "--collect", script], capture_output=True)
 
 
 # --- Vigía -------------------------------------------------------------------

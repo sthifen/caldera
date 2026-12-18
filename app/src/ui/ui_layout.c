@@ -80,6 +80,8 @@ static void center(sl_layout *l, int y, int size, const char *s) {
  * dibuja la escena completa (draw_caldera). */
 static void caldera_layout(sl_ui_model *m, sl_layout *l) {
     snprintf(l->title, sizeof(l->title), "Caldera");
+    if (m->caldera_cfg)
+        return; /* La hoja de Ajustes se maneja con botones; nada tocable detrás. */
     button(l, 61, 500, 16, 130, 44, "Inicio", SL_CALDERA_TAB, 0, m->caldera_tab == 0);
     button(l, 62, 640, 16, 170, 44, "Biblioteca", SL_CALDERA_TAB, 1, m->caldera_tab == 1);
     const sl_caldera_game *g = sl_ui_caldera_selected(m);

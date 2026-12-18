@@ -37,6 +37,7 @@ struct sl_ui_renderer {
     sl_gfx_texture *cal_soft; /* Caja difusa blanca: sombras y brillo en un solo quad. */
     uint32_t cal_hero_now, cal_hero_before, cal_hero_shown;
     uint64_t cal_hero_at;
+    float cal_cfg_scroll; /* Desplazamiento de la hoja de Ajustes (filas). */
     struct {
         uint64_t id, used, ready_at;
         sl_gfx_texture *texture, *blurred, *grayscale;
@@ -1048,6 +1049,139 @@ static void draw_caldera_connecting(sl_ui_renderer *r, const sl_ui_model *m) {
     else if (m->ending_game)
         caldera_hint(r, "B", "Dejar de esperar", 64, 660, false);
 }
+
+/* Corta el texto en palabras para que no parta una a la mitad. */
+static void word_wrap(sl_ui_renderer *r, const char *in, int size, int width, char *out, size_t cap) {
+    size_t n = 0, last_space = 0;
+    int line_w = 0;
+    const char *s = in;
+    while (*s && n + 5 < cap) {
+        const char *start = s;
+        uint32_t cp = utf8(&s);
+        size_t len = (size_t)(s - start);
+        glyph *g = get_glyph(r, cp, size);
+        int adv = g ? g->advance : 0;
+        if (cp == ' ')
+            last_space = n;
+        if (line_w + adv > width && last_space) {
+            out[last_space] = '\n';
+            out[n] = 0;
+            line_w = text_width(r, out + last_space + 1, size);
+            last_space = 0;
+        }
+        memcpy(out + n, start, len);
+        n += len;
+        out[n] = 0;
+        line_w += adv;
+    }
+    out[n] = 0;
+}
+
+/* Flechita llena hacia la izquierda (dir -1) o la derecha (dir 1), centrada en (x, y). */
+static void arrow(sl_gfx *g, int x, int y, int dir, sl_gfx_color c) {
+    sl_gfx_draw_color(g, c.r, c.g, c.b, c.a);
+    for (int k = -7; k <= 7; ++k) {
+        int len = 8 - (k < 0 ? -k : k);
+        if (dir > 0)
+            sl_gfx_line(g, x - 4, y + k, x - 4 + len, y + k);
+        else
+            sl_gfx_line(g, x + 4 - len, y + k, x + 4, y + k);
+    }
+}
+
+/* Hoja de Ajustes de Caldera: entra desde la derecha. */
+static void draw_caldera_cfg(sl_ui_renderer *r, const sl_ui_model *m) {
+    float t = cal_ease((m->now - m->caldera_cfg_at) / 260.f);
+    float k = m->caldera_cfg ? t : 1.f - t;
+    if (k <= 0.f)
+        return;
+    sl_gfx *g = r->renderer;
+    rect(g, (sl_gfx_rect){0, 0, 1280, 720}, (sl_gfx_color){4, 8, 14, (Uint8)(150 * k)});
+    int w = 620, x = 1280 - (int)(w * k);
+    caldera_soft(r, (sl_gfx_rect){x, 0, w + 40, 720}, 40, (sl_gfx_color){0, 0, 0, (Uint8)(170 * k)});
+    rect(g, (sl_gfx_rect){x, 0, w, 720}, (sl_gfx_color){13, 20, 31, 252});
+    rect(g, (sl_gfx_rect){x, 0, 1, 720}, (sl_gfx_color){255, 255, 255, 18});
+    float alpha = r->text_alpha;
+    r->text_alpha = k;
+    int px = x + 44;
+    draw_text(r, "Ajustes", px, 34, 400, 50, 40, cal_fg);
+    /* Estado de la PC. */
+    bool online = sl_ui_caldera_online(m);
+    const sl_host *h = m->store.registry.selected >= 0 && m->store.registry.selected < m->store.registry.count
+                           ? &m->store.registry.hosts[m->store.registry.selected]
+                           : NULL;
+    char pc[120];
+    snprintf(pc, sizeof(pc), "%s · %s", h && h->name[0] ? h->name : "PC",
+             !online ? "dormida o sin conexión" : m->caldera_cfg_pc.valid ? "conectada" : "sin el ayudante");
+    rounded(g, (sl_gfx_rect){px, 98, 10, 10}, 5, online && m->caldera_cfg_pc.valid ? (sl_gfx_color){95, 211, 141, 255} : cal_muted);
+    draw_text(r, pc, px + 20, 88, w - 100, 30, 22, cal_muted);
+
+    int rows[16];
+    int n = sl_ui_caldera_cfg_rows(m, rows, 16);
+    int sel = m->caldera_cfg_sel < n ? m->caldera_cfg_sel : n - 1;
+    const int top = 136, row_h = 60, visible = 7;
+    float target = sel < visible - 2 ? 0.f : (float)(sel - (visible - 2));
+    if (target > n - visible)
+        target = n > visible ? (float)(n - visible) : 0.f;
+    r->cal_cfg_scroll += (target - r->cal_cfg_scroll) * 0.25f;
+    sl_gfx_rect clip = {x, top - 6, w, visible * row_h + 6};
+    sl_gfx_clip(g, &clip);
+    const char *detail_sel = "";
+    for (int i = 0; i < n; ++i) {
+        int y = top + (int)((i - r->cal_cfg_scroll) * row_h);
+        if (y + row_h < top - 6 || y > top + visible * row_h)
+            continue;
+        const char *label, *detail;
+        char value[64];
+        int kind;
+        bool enabled, on;
+        sl_ui_caldera_cfg_row(m, rows[i], &label, value, sizeof(value), &detail, &kind, &enabled, &on);
+        bool focused = i == sel;
+        if (focused) {
+            detail_sel = detail;
+            rounded(g, (sl_gfx_rect){x + 24, y, w - 48, row_h - 6}, 14, (sl_gfx_color){26, 159, 255, 46});
+            rect(g, (sl_gfx_rect){x + 24, y + 12, 4, row_h - 30}, cal_blue);
+        }
+        if (rows[i] == SL_CFG_FINOS || rows[i] == SL_CFG_NSL)
+            rect(g, (sl_gfx_rect){x + 44, y - 4, w - 88, 1}, (sl_gfx_color){255, 255, 255, 16});
+        sl_gfx_color ink = !enabled ? (sl_gfx_color){110, 122, 140, 255} : focused ? cal_fg : (sl_gfx_color){214, 222, 232, 255};
+        draw_text(r, label, px, centered_y(r, label, 26, y, row_h - 6, w - 300), w - 300, row_h, 26, ink);
+        int right = x + w - 48;
+        if (kind == 1) {
+            sl_gfx_color track = on && enabled ? cal_blue : (sl_gfx_color){40, 54, 76, 255};
+            rounded(g, (sl_gfx_rect){right - 52, y + (row_h - 6 - 28) / 2, 52, 28}, 14, track);
+            rounded(g, (sl_gfx_rect){right - (on ? 26 : 50), y + (row_h - 6 - 24) / 2, 24, 24}, 12,
+                    enabled ? (sl_gfx_color){255, 255, 255, 255} : (sl_gfx_color){150, 160, 175, 255});
+        } else if (kind == 2) {
+            arrow(g, right - 6, y + (row_h - 6) / 2, 1, focused ? cal_blue_soft : cal_muted);
+        } else {
+            const char *shown = enabled ? value : "—";
+            int vw = text_width(r, shown, 24);
+            sl_gfx_color vc = !enabled ? (sl_gfx_color){110, 122, 140, 255} : focused ? cal_blue_soft : cal_muted;
+            draw_text(r, shown, right - vw - (focused ? 24 : 0), centered_y(r, shown, 24, y, row_h - 6, vw + 2),
+                      vw + 2, row_h, 24, vc);
+            if (focused && enabled) {
+                arrow(g, right - vw - 40, y + (row_h - 6) / 2, -1, cal_blue_soft);
+                arrow(g, right - 6, y + (row_h - 6) / 2, 1, cal_blue_soft);
+            }
+        }
+    }
+    sl_gfx_clip(g, NULL);
+    if (r->cal_cfg_scroll > 0.05f)
+        rect(g, (sl_gfx_rect){x + 44, top - 7, w - 88, 1}, (sl_gfx_color){255, 255, 255, 20});
+    /* Explicación de la fila elegida. */
+    char wrapped[400];
+    word_wrap(r, detail_sel, 22, w - 92, wrapped, sizeof(wrapped));
+    draw_text(r, wrapped, px, 572, w - 88, 70, 22, cal_muted);
+    /* Ayudas. */
+    rect(g, (sl_gfx_rect){x, 668, w, 1}, (sl_gfx_color){255, 255, 255, 22});
+    caldera_hint(r, "B", "Volver", x + w - 170, 677, false);
+    caldera_hint(r, "A", "Elegir", x + w - 330, 677, false);
+    arrow(g, px + 6, 694, -1, (sl_gfx_color){232, 238, 244, (Uint8)(255 * k)});
+    arrow(g, px + 24, 694, 1, (sl_gfx_color){232, 238, 244, (Uint8)(255 * k)});
+    draw_text(r, "Cambiar", px + 42, centered_y(r, "Cambiar", 24, 677, 34, 200), 200, 40, 24, cal_muted);
+    r->text_alpha = alpha;
+}
 static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
     sl_gfx *g = r->renderer;
     const sl_layout *l = &m->layout;
@@ -1219,6 +1353,7 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
         draw_text(r, m->caldera_notice, (1280 - w) / 2 + 28,
                   centered_y(r, m->caldera_notice, 26, 86, 56, w), w, 60, 26, cal_fg);
     }
+    draw_caldera_cfg(r, m);
 }
 static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_snapshot *d,
                        bool focused_scene) {

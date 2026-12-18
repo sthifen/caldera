@@ -70,7 +70,8 @@ static void caldera_tick(application *a) {
         sl_ui_layout(&a->ui);
     }
     if (a->ui.caldera_request != SL_CALDERA_REQ_NONE) {
-        sl_caldera_send(a->caldera, a->ui.caldera_request, a->ui.caldera_request_appid);
+        sl_caldera_send(a->caldera, a->ui.caldera_request, a->ui.caldera_request_appid,
+                        a->ui.caldera_request_arg);
         a->ui.caldera_request = SL_CALDERA_REQ_NONE;
     }
 }

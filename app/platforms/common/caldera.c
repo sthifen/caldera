@@ -45,6 +45,7 @@ struct sl_caldera {
     struct {
         sl_caldera_request request;
         uint32_t appid;
+        char arg[96];
     } orders[4];
     int order_count;
 };
@@ -199,6 +200,11 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
         if (request(c, address, "/api/settings", false, 1024, &text, &text_size))
             sl_caldera_parse_settings((const char *)text, text_size, &fresh->settings);
         free(text);
+        text = NULL;
+        memset(&fresh->config, 0, sizeof(fresh->config));
+        if (request(c, address, "/api/config", false, 1024, &text, &text_size))
+            sl_caldera_parse_config((const char *)text, text_size, &fresh->config);
+        free(text);
         if (fresh->count) {
             char path[600];
             data_path(host_id, "tsv", path, sizeof(path));
@@ -208,6 +214,7 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
         bool same = c->host_generation == generation;
         bool changed = c->library->host_id != host_id || c->library->count != fresh->count ||
                        memcmp(&c->library->settings, &fresh->settings, sizeof(fresh->settings)) ||
+                       memcmp(&c->library->config, &fresh->config, sizeof(fresh->config)) ||
                        memcmp(c->library->games, fresh->games,
                               sizeof(fresh->games[0]) * (size_t)fresh->count);
         if (same && changed && fresh->count) {
@@ -249,6 +256,7 @@ static void *worker(void *ctx) {
                 cached->count = sl_caldera_parse((const char *)data, size, cached->games, SL_CALDERA_MAX);
                 cached->host_id = host_id;
                 memset(&cached->settings, 0, sizeof(cached->settings));
+                memset(&cached->config, 0, sizeof(cached->config));
             }
             free(data);
             char mac[18] = "", brd[16] = "";
@@ -275,6 +283,8 @@ static void *worker(void *ctx) {
         if (c->order_count) {
             sl_caldera_request req = c->orders[0].request;
             uint32_t appid = c->orders[0].appid;
+            char arg[96];
+            snprintf(arg, sizeof(arg), "%s", c->orders[0].arg);
             memmove(&c->orders[0], &c->orders[1], sizeof(c->orders[0]) * (size_t)--c->order_count);
             pthread_mutex_unlock(&c->lock);
             if (req == SL_CALDERA_REQ_WAKE) {
@@ -287,15 +297,33 @@ static void *worker(void *ctx) {
                 pthread_mutex_lock(&c->lock);
                 continue;
             }
-            char path[64];
+            char path[160];
             if (req == SL_CALDERA_REQ_INSTALL)
                 snprintf(path, sizeof(path), "/api/install/%u", (unsigned)appid);
             else if (req == SL_CALDERA_REQ_FPS)
                 snprintf(path, sizeof(path), "/api/fps");
+            else if (req == SL_CALDERA_REQ_CONFIG)
+                snprintf(path, sizeof(path), "/api/config?%s", arg);
+            else if (req == SL_CALDERA_REQ_RESTART)
+                snprintf(path, sizeof(path), "/api/modo-switch");
             else
                 snprintf(path, sizeof(path), "/api/suspend");
-            request(c, address, path, true, 4096, NULL, NULL);
+            unsigned char *reply = NULL;
+            size_t reply_size = 0;
+            bool ok = request(c, address, path, true, 4096, &reply, &reply_size);
+            sl_caldera_config cfg;
+            bool have = false;
+            if (ok && req == SL_CALDERA_REQ_CONFIG)
+                have = sl_caldera_parse_config((const char *)reply, reply_size, &cfg);
+            free(reply);
             pthread_mutex_lock(&c->lock);
+            if (have && c->library->host_id == host_id) {
+                c->library->config = cfg;
+                c->library->revision++; /* La interfaz ve el valor nuevo. */
+            } else if (ok && req == SL_CALDERA_REQ_FPS && c->library->config.valid) {
+                c->library->config.fps = !c->library->config.fps;
+                c->library->revision++;
+            }
             continue;
         }
         if (paused) {
@@ -498,13 +526,14 @@ bool sl_caldera_take_art(sl_caldera *c, uint32_t appid, sl_caldera_art kind,
     return ok;
 }
 
-void sl_caldera_send(sl_caldera *c, sl_caldera_request request, uint32_t appid) {
+void sl_caldera_send(sl_caldera *c, sl_caldera_request request, uint32_t appid, const char *arg) {
     if (!c || request == SL_CALDERA_REQ_NONE)
         return;
     pthread_mutex_lock(&c->lock);
     if (c->order_count < 4) {
         c->orders[c->order_count].request = request;
         c->orders[c->order_count].appid = appid;
+        snprintf(c->orders[c->order_count].arg, sizeof(c->orders[0].arg), "%s", arg ? arg : "");
         c->order_count++;
         pthread_cond_signal(&c->wake);
     }

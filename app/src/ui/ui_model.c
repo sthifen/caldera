@@ -300,6 +300,8 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
         if (fabsf((float)m->caldera_sel - m->caldera_pos) < .002f)
             m->caldera_pos = (float)m->caldera_sel;
     }
+    if (m->caldera && m->caldera_cfg && now - m->caldera_cfg_sent_at > 2500)
+        m->caldera_cfg_pc = m->caldera->config; /* Lo que de verdad quedó en la PC. */
     if (m->caldera && m->caldera->settings.rev &&
         m->caldera->settings.rev != m->caldera_settings_rev && !m->streaming &&
         m->page == SL_HOME && m->command.type == SL_CMD_NONE) {
@@ -465,9 +467,344 @@ static void move(sl_ui_model *m, sl_action direction) {
     if (best)
         m->focus = best;
 }
+
+/* ---------------- Ajustes de Caldera ---------------- */
+typedef struct cfg_perfil {
+    const char *name, *detail;
+    uint32_t quality, bitrate;
+    bool fec;
+    uint32_t resolution;
+} cfg_perfil;
+static const cfg_perfil CFG_PERFILES[4] = {
+    {"Automático", "Recomendado: Steam mide tu WiFi y ajusta solo la calidad.", 0, UINT32_MAX, true, 0},
+    {"Máxima nitidez", "Para la tele con buen WiFi: más bitrate y la mejor imagen.", 2, 30000, false, 0},
+    {"Menos retraso", "Para juegos de reflejos: respuesta rápida, a 720p.", 1, 15000, false, 1},
+    {"Red mala", "Lejos del router: poco bitrate y corrección de errores.", 1, 6000, true, 1},
+};
+static const uint32_t CFG_BITRATES[8] = {UINT32_MAX, 6000, 10000, 15000, 20000, 30000, 50000, 0};
+static const uint32_t CFG_GRACIAS[5] = {15, 30, 45, 90, 180};
+static const uint32_t CFG_PANTALLAS[3][2] = {{1280, 720}, {1600, 900}, {1920, 1080}};
+
+static int cfg_perfil_actual(const sl_ui_model *m) {
+    for (int i = 0; i < 4; ++i)
+        if (CFG_PERFILES[i].quality == m->store.quality &&
+            CFG_PERFILES[i].bitrate == m->store.bitrate_kbps &&
+            CFG_PERFILES[i].fec == m->store.unreliable_fec &&
+            CFG_PERFILES[i].resolution == (uint32_t)m->resolution)
+            return i;
+    return -1;
+}
+static bool cfg_pc(const sl_ui_model *m) {
+    return m->caldera_cfg_pc.valid && sl_ui_caldera_online(m);
+}
+int sl_ui_caldera_cfg_rows(const sl_ui_model *m, int *rows, int capacity) {
+    int n = 0;
+#define ADD(r)                                                                                     \
+    do {                                                                                           \
+        if (n < capacity)                                                                          \
+            rows[n++] = (r);                                                                       \
+    } while (0)
+    ADD(SL_CFG_PERFIL);
+    ADD(SL_CFG_FPS);
+    ADD(SL_CFG_CERRAR);
+    ADD(SL_CFG_PANTALLA);
+    if (m->caldera_cfg_pc.wowlan >= 0 || !m->caldera_cfg_pc.valid)
+        ADD(SL_CFG_DESPERTAR);
+    ADD(SL_CFG_FINOS);
+    if (m->caldera_cfg_fine) {
+        ADD(SL_CFG_CALIDAD);
+        ADD(SL_CFG_BITRATE);
+        ADD(SL_CFG_RES);
+        ADD(SL_CFG_FEC);
+        ADD(SL_CFG_HZ);
+    }
+    if (m->caldera_cfg_screen)
+        ADD(SL_CFG_REINICIAR);
+    ADD(SL_CFG_NSL);
+#undef ADD
+    return n;
+}
+void sl_ui_caldera_cfg_row(const sl_ui_model *m, int row, const char **label, char *value,
+                           size_t size, const char **detail, int *kind, bool *enabled, bool *on) {
+    const sl_caldera_config *pc = &m->caldera_cfg_pc;
+    bool have_pc = cfg_pc(m);
+    *kind = 0;
+    *enabled = true;
+    *on = false;
+    *detail = "";
+    value[0] = 0;
+    switch ((sl_caldera_cfg_row)row) {
+    case SL_CFG_PERFIL: {
+        int p = cfg_perfil_actual(m);
+        *label = "Transmisión";
+        snprintf(value, size, "%s", p >= 0 ? CFG_PERFILES[p].name : "Personalizado");
+        *detail = p >= 0 ? CFG_PERFILES[p].detail
+                         : "Cambiaste los ajustes finos. Elegí un perfil para volver a uno listo.";
+        break;
+    }
+    case SL_CFG_FPS:
+        *label = "Contador de FPS";
+        *kind = 1;
+        *on = pc->fps;
+        *enabled = have_pc;
+        *detail = "Se ve dentro del juego. Durante la partida: − y + juntos, rápido.";
+        break;
+    case SL_CFG_CERRAR:
+        *label = "Cerrar el juego al salir";
+        if (!pc->close)
+            snprintf(value, size, "Nunca");
+        else if (pc->grace >= 120)
+            snprintf(value, size, "A los %u min", (unsigned)(pc->grace / 60));
+        else
+            snprintf(value, size, "A los %u s", (unsigned)pc->grace);
+        *enabled = have_pc;
+        *detail = "Si la Switch se desconecta y no vuelve en ese tiempo, se cierra el juego en la PC.";
+        break;
+    case SL_CFG_PANTALLA:
+        *label = "Pantalla de la PC";
+        snprintf(value, size, "%up", (unsigned)pc->height);
+        *enabled = have_pc;
+        *detail = "La pantalla virtual donde corre el juego. 1080p luce mejor en la tele pero exige más.";
+        break;
+    case SL_CFG_DESPERTAR:
+        *label = "Despertar la PC desde aquí";
+        *kind = 1;
+        *on = pc->wowlan == 1;
+        *enabled = have_pc && pc->wowlan >= 0;
+        *detail = "Con la PC suspendida, al elegir un juego la Switch la despierta por WiFi.";
+        break;
+    case SL_CFG_FINOS:
+        *label = m->caldera_cfg_fine ? "Ocultar ajustes finos" : "Ajustes finos";
+        *kind = 2;
+        *detail = "Calidad, bitrate, resolución, corrección de errores y cuadros de la PC.";
+        break;
+    case SL_CFG_CALIDAD:
+        *label = "Calidad";
+        snprintf(value, size, "%s",
+                 m->store.quality == 1 ? "Rápida" : m->store.quality == 2 ? "Nítida" : "Equilibrada");
+        *detail = "Rápida da menos retraso; Nítida, mejor imagen.";
+        break;
+    case SL_CFG_BITRATE:
+        *label = "Bitrate máximo";
+        if (m->store.bitrate_kbps == UINT32_MAX)
+            snprintf(value, size, "Automático");
+        else if (!m->store.bitrate_kbps)
+            snprintf(value, size, "Sin límite");
+        else
+            snprintf(value, size, "%u Mbps", (unsigned)(m->store.bitrate_kbps / 1000));
+        *detail = "Automático deja que Steam lo ajuste según tu WiFi.";
+        break;
+    case SL_CFG_RES:
+        *label = "Resolución del video";
+        snprintf(value, size, "%s",
+                 m->resolution == SL_RESOLUTION_720    ? "720p"
+                 : m->resolution == SL_RESOLUTION_1080 ? "1080p"
+                                                       : "Automática");
+        *detail = "Automática: 720p en portátil y 1080p en el dock.";
+        break;
+    case SL_CFG_FEC:
+        *label = "Corrección de errores";
+        *kind = 1;
+        *on = m->store.unreliable_fec;
+        *detail = "Ayuda si el WiFi pierde paquetes (cuadros rotos). Usa un poco más de red.";
+        break;
+    case SL_CFG_HZ:
+        *label = "Cuadros de la PC";
+        snprintf(value, size, "%u por segundo", (unsigned)(pc->hz ? pc->hz : 60));
+        *enabled = have_pc;
+        *detail = "30 cuida el calor y la batería de la laptop; 60 es más fluido.";
+        break;
+    case SL_CFG_REINICIAR:
+        *label = "Aplicar la pantalla ahora";
+        *kind = 2;
+        *enabled = have_pc;
+        *detail = "Reinicia Steam en la PC (tarda unos 30 s). Cierra el juego si hay uno abierto.";
+        break;
+    case SL_CFG_NSL:
+        *label = "Más ajustes";
+        *kind = 2;
+        *detail = "Idioma, sonido, emparejar PCs y el resto de ajustes de NSteamLink.";
+        break;
+    }
+}
+static void cfg_send(sl_ui_model *m, const char *arg) {
+    m->caldera_request = SL_CALDERA_REQ_CONFIG;
+    m->caldera_request_appid = 0;
+    snprintf(m->caldera_request_arg, sizeof(m->caldera_request_arg), "%s", arg);
+    m->caldera_cfg_sent_at = m->now;
+}
+static void cfg_stream_changed(sl_ui_model *m) {
+    if (m->command.type == SL_CMD_NONE)
+        emit(m, SL_CMD_SAVE);
+    int p = cfg_perfil_actual(m);
+    static const char *ids[4] = {"auto", "nitido", "rapido", "red_mala"};
+    char arg[96];
+    snprintf(arg, sizeof(arg), "calidad=%u&bitrate=%d&fec=%d&resolucion=%u&perfil=%s",
+             (unsigned)m->store.quality, (int)(int32_t)m->store.bitrate_kbps,
+             m->store.unreliable_fec ? 1 : 0, (unsigned)m->resolution, p >= 0 ? ids[p] : "personal");
+    if (sl_ui_caldera_online(m))
+        cfg_send(m, arg);
+}
+static int cycle(int value, int count, int step) {
+    return ((value + step) % count + count) % count;
+}
+static void cfg_change(sl_ui_model *m, int row, int step) {
+    sl_caldera_config *pc = &m->caldera_cfg_pc;
+    bool have_pc = cfg_pc(m);
+    char arg[96];
+    switch ((sl_caldera_cfg_row)row) {
+    case SL_CFG_PERFIL: {
+        int p = cfg_perfil_actual(m);
+        p = p < 0 ? 0 : cycle(p, 4, step);
+        m->store.quality = CFG_PERFILES[p].quality;
+        m->store.bitrate_kbps = CFG_PERFILES[p].bitrate;
+        m->store.unreliable_fec = CFG_PERFILES[p].fec;
+        m->resolution = (sl_resolution)CFG_PERFILES[p].resolution;
+        cfg_stream_changed(m);
+        break;
+    }
+    case SL_CFG_FPS:
+        if (!have_pc)
+            break;
+        pc->fps = !pc->fps;
+        snprintf(arg, sizeof(arg), "fps=%d", pc->fps ? 1 : 0);
+        cfg_send(m, arg);
+        break;
+    case SL_CFG_CERRAR: {
+        if (!have_pc)
+            break;
+        int i = 0; /* 0 = nunca */
+        if (pc->close)
+            for (int k = 0; k < 5; ++k)
+                if (pc->grace >= CFG_GRACIAS[k])
+                    i = k + 1;
+        i = cycle(i, 6, step);
+        pc->close = i > 0;
+        if (i > 0)
+            pc->grace = CFG_GRACIAS[i - 1];
+        snprintf(arg, sizeof(arg), i ? "cerrar=1&gracia=%u" : "cerrar=0", (unsigned)pc->grace);
+        cfg_send(m, arg);
+        break;
+    }
+    case SL_CFG_PANTALLA: {
+        if (!have_pc)
+            break;
+        int i = 0;
+        for (int k = 0; k < 3; ++k)
+            if (pc->height == CFG_PANTALLAS[k][1])
+                i = k;
+        i = cycle(i, 3, step);
+        pc->width = CFG_PANTALLAS[i][0];
+        pc->height = CFG_PANTALLAS[i][1];
+        snprintf(arg, sizeof(arg), "ancho=%u&alto=%u", (unsigned)pc->width, (unsigned)pc->height);
+        cfg_send(m, arg);
+        m->caldera_cfg_screen = true;
+        break;
+    }
+    case SL_CFG_HZ:
+        if (!have_pc)
+            break;
+        pc->hz = pc->hz == 30 ? 60 : 30;
+        snprintf(arg, sizeof(arg), "hz=%u", (unsigned)pc->hz);
+        cfg_send(m, arg);
+        m->caldera_cfg_screen = true;
+        break;
+    case SL_CFG_DESPERTAR:
+        if (!have_pc || pc->wowlan < 0)
+            break;
+        pc->wowlan = pc->wowlan == 1 ? 0 : 1;
+        snprintf(arg, sizeof(arg), "wowlan=%d", pc->wowlan);
+        cfg_send(m, arg);
+        break;
+    case SL_CFG_CALIDAD:
+        m->store.quality = (uint32_t)cycle((int)m->store.quality, 3, step);
+        cfg_stream_changed(m);
+        break;
+    case SL_CFG_BITRATE: {
+        int i = 0;
+        for (int k = 0; k < 8; ++k)
+            if (CFG_BITRATES[k] == m->store.bitrate_kbps)
+                i = k;
+        m->store.bitrate_kbps = CFG_BITRATES[cycle(i, 8, step)];
+        cfg_stream_changed(m);
+        break;
+    }
+    case SL_CFG_RES:
+        m->resolution = (sl_resolution)cycle((int)m->resolution, 3, step);
+        cfg_stream_changed(m);
+        break;
+    case SL_CFG_FEC:
+        m->store.unreliable_fec = !m->store.unreliable_fec;
+        cfg_stream_changed(m);
+        break;
+    default:
+        break;
+    }
+}
+static void cfg_open(sl_ui_model *m) {
+    m->caldera_cfg = true;
+    m->caldera_cfg_sel = 0;
+    m->caldera_cfg_at = m->now;
+    if (m->caldera)
+        m->caldera_cfg_pc = m->caldera->config;
+}
+static void cfg_close(sl_ui_model *m) {
+    m->caldera_cfg = false;
+    m->caldera_cfg_at = m->now;
+}
+static void cfg_action(sl_ui_model *m, sl_action a) {
+    int rows[16];
+    int n = sl_ui_caldera_cfg_rows(m, rows, 16);
+    if (m->caldera_cfg_sel >= n)
+        m->caldera_cfg_sel = n - 1;
+    int row = rows[m->caldera_cfg_sel];
+    switch (a) {
+    case SL_UP:
+        if (m->caldera_cfg_sel > 0)
+            --m->caldera_cfg_sel;
+        break;
+    case SL_DOWN:
+        if (m->caldera_cfg_sel + 1 < n)
+            ++m->caldera_cfg_sel;
+        break;
+    case SL_LEFT:
+    case SL_RIGHT:
+        cfg_change(m, row, a == SL_LEFT ? -1 : 1);
+        break;
+    case SL_ACCEPT:
+        if (row == SL_CFG_FINOS)
+            m->caldera_cfg_fine = !m->caldera_cfg_fine;
+        else if (row == SL_CFG_REINICIAR) {
+            if (cfg_pc(m)) {
+                m->caldera_request = SL_CALDERA_REQ_RESTART;
+                m->caldera_cfg_screen = false;
+                cfg_close(m);
+                caldera_notice(m, "Reiniciando Steam en la PC… (unos 30 s)");
+            }
+        } else if (row == SL_CFG_NSL) {
+            cfg_close(m);
+            push(m, SL_SETTINGS);
+        } else
+            cfg_change(m, row, 1);
+        break;
+    case SL_BACK:
+    case SL_OPEN_SETTINGS:
+        cfg_close(m);
+        break;
+    default:
+        break;
+    }
+}
 static void action(sl_ui_model *m, sl_action a, int arg) {
     if (m->page == SL_CLOSING || m->leaving)
         return;
+    if (m->caldera_cfg) {
+        if (sl_ui_caldera(m)) {
+            cfg_action(m, a);
+            return;
+        }
+        m->caldera_cfg = false;
+    }
     if (a >= SL_LEFT && a <= SL_DOWN) {
         if (m->layout.compact || m->page == SL_SHORTCUT || m->page == SL_UPDATE ||
             m->page == SL_UPDATE_RESULT || m->page == SL_CONNECTING || m->page == SL_SAVING ||
@@ -626,7 +963,9 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
         }
         break;
     case SL_OPEN_SETTINGS:
-        if (m->page == SL_HOME && !m->streaming)
+        if (sl_ui_caldera(m))
+            cfg_open(m);
+        else if (m->page == SL_HOME && !m->streaming)
             push(m, SL_SETTINGS);
         break;
     case SL_OPEN_SHORTCUT:

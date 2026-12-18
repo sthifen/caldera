@@ -239,6 +239,12 @@ typedef struct sl_ui_model {
     /* Despertar la PC y luego jugar: appid pendiente (UINT32_MAX = Big Picture). */
     bool caldera_waking, caldera_was_online;
     uint32_t caldera_settings_rev; /* Último ajuste de la PC ya aplicado. */
+    /* Pantalla de Ajustes de Caldera (hoja lateral). */
+    bool caldera_cfg, caldera_cfg_fine, caldera_cfg_screen;
+    int caldera_cfg_sel;
+    uint64_t caldera_cfg_at, caldera_cfg_sent_at;
+    sl_caldera_config caldera_cfg_pc; /* Copia local (se actualiza al instante al cambiar). */
+    char caldera_request_arg[96];
     uint32_t caldera_wake_appid;
     uint64_t caldera_wake_at, caldera_wake_sent_at, caldera_online_at;
     char caldera_notice[96];
@@ -288,5 +294,26 @@ bool sl_ui_caldera(const sl_ui_model *);
 int sl_ui_caldera_view(const sl_ui_model *, int *out, int capacity);
 const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *);
 bool sl_ui_caldera_online(const sl_ui_model *);
+/* Ajustes de Caldera: filas visibles y su texto. */
+typedef enum sl_caldera_cfg_row {
+    SL_CFG_PERFIL,
+    SL_CFG_FPS,
+    SL_CFG_CERRAR,
+    SL_CFG_PANTALLA,
+    SL_CFG_DESPERTAR,
+    SL_CFG_FINOS,
+    SL_CFG_CALIDAD,
+    SL_CFG_BITRATE,
+    SL_CFG_RES,
+    SL_CFG_FEC,
+    SL_CFG_HZ,
+    SL_CFG_REINICIAR,
+    SL_CFG_NSL
+} sl_caldera_cfg_row;
+int sl_ui_caldera_cfg_rows(const sl_ui_model *, int *rows, int capacity);
+/* kind: 0 lista ◀ ▶, 1 interruptor, 2 acción/abrir. */
+void sl_ui_caldera_cfg_row(const sl_ui_model *, int row, const char **label, char *value,
+                           size_t value_size, const char **detail, int *kind, bool *enabled,
+                           bool *on);
 /* Rectángulo animado de la tarjeta i de la vista actual (fila o cuadrícula). */
 void sl_ui_caldera_card(const sl_ui_model *, int index, int *x, int *y, int *w, int *h);

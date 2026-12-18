@@ -94,3 +94,47 @@ bool sl_caldera_parse_settings(const char *text, size_t size, sl_caldera_setting
     *out = v;
     return true;
 }
+
+bool sl_caldera_parse_config(const char *text, size_t size, sl_caldera_config *out) {
+    sl_caldera_config v = {.wowlan = -1};
+    size_t i = 0;
+    int seen = 0;
+    while (i < size) {
+        char line[64];
+        size_t n = 0;
+        while (i < size && text[i] != '\n') {
+            if (n + 1 < sizeof(line))
+                line[n++] = text[i];
+            ++i;
+        }
+        ++i;
+        line[n] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq)
+            continue;
+        *eq = 0;
+        long value = strtol(eq + 1, NULL, 10);
+        ++seen;
+        if (!strcmp(line, "close"))
+            v.close = value != 0;
+        else if (!strcmp(line, "grace"))
+            v.grace = (uint32_t)value;
+        else if (!strcmp(line, "width"))
+            v.width = (uint32_t)value;
+        else if (!strcmp(line, "height"))
+            v.height = (uint32_t)value;
+        else if (!strcmp(line, "hz"))
+            v.hz = (uint32_t)value;
+        else if (!strcmp(line, "fps"))
+            v.fps = value != 0;
+        else if (!strcmp(line, "wowlan"))
+            v.wowlan = (int)value;
+        else
+            --seen;
+    }
+    if (seen < 3)
+        return false;
+    v.valid = true;
+    *out = v;
+    return true;
+}

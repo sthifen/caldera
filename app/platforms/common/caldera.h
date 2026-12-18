@@ -19,5 +19,6 @@ bool sl_caldera_snapshot(sl_caldera *, uint64_t have, sl_caldera_library *out);
 void sl_caldera_request_art(sl_caldera *, uint32_t appid, sl_caldera_art kind);
 bool sl_caldera_take_art(sl_caldera *, uint32_t appid, sl_caldera_art kind, sl_artwork_image *out);
 /* Orden asíncrona al ayudante. */
-void sl_caldera_send(sl_caldera *, sl_caldera_request request, uint32_t appid);
+/* arg: solo para SL_CALDERA_REQ_CONFIG ("clave=valor&…"); puede ser NULL. */
+void sl_caldera_send(sl_caldera *, sl_caldera_request request, uint32_t appid, const char *arg);
 void sl_caldera_destroy(sl_caldera *);

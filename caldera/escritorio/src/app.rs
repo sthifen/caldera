@@ -54,6 +54,8 @@ pub struct App {
     aj: Ajustes,
     guardado: Ajustes,
     cambio: Option<Instant>,
+    /// Fecha del ajustes.json que tenemos cargado (la Switch también lo cambia).
+    leido: Option<std::time::SystemTime>,
     c: Arc<Mutex<Compartido>>,
     refrescar: Arc<AtomicBool>,
     sel: usize,
@@ -79,6 +81,7 @@ impl App {
             guardado: aj.clone(),
             aj,
             cambio: None,
+            leido: fecha_ajustes(),
             c,
             refrescar,
             sel,
@@ -126,7 +129,16 @@ impl App {
         if self.aj != self.guardado && self.cambio.is_none() {
             self.cambio = Some(Instant::now());
         }
-        let Some(t) = self.cambio else { return };
+        let Some(t) = self.cambio else {
+            // Sin cambios nuestros: si el archivo cambió (desde la Switch), recargar.
+            let f = fecha_ajustes();
+            if f != self.leido {
+                self.leido = f;
+                self.aj = Ajustes::cargar();
+                self.guardado = self.aj.clone();
+            }
+            return;
+        };
         if t.elapsed() < Duration::from_millis(350) {
             ctx.request_repaint_after(Duration::from_millis(60));
             return;
@@ -136,6 +148,7 @@ impl App {
         match self.aj.guardar(&self.guardado) {
             Ok(()) => {
                 self.guardado = self.aj.clone();
+                self.leido = fecha_ajustes();
                 if fps_cambio {
                     std::thread::spawn(|| {
                         let _ = sistema::ayudante("POST", "/api/reload");
@@ -212,6 +225,10 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
+}
+
+fn fecha_ajustes() -> Option<std::time::SystemTime> {
+    std::fs::metadata(Ajustes::ruta()).and_then(|m| m.modified()).ok()
 }
 
 /// Hilo que mira la PC y la Switch cada pocos segundos.
