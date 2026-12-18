@@ -53,7 +53,18 @@ static void import_nsteamlink(void) {
         const char *dot = strrchr(e->d_name, '.');
         bool key = !strncmp(e->d_name, "key-", 4) && dot && !strcmp(dot, ".txt");
         bool conf = dot && !strcmp(dot, ".conf");
-        if (!key && !conf && strcmp(e->d_name, "streaming_settings.bin"))
+        if (strlen(e->d_name) == 16 && strspn(e->d_name, "0123456789abcdef") == 16) {
+            /* Cuenta de Steam con la que se emparejó cada PC: <id>/steamid.txt */
+            char to[512];
+            snprintf(to, sizeof(to), DATA_DIR "/%.16s", e->d_name);
+            mkdir(to, 0777);
+            char from[512];
+            snprintf(from, sizeof(from), NSTEAMLINK_DIR "/%.16s/steamid.txt", e->d_name);
+            snprintf(to, sizeof(to), DATA_DIR "/%.16s/steamid.txt", e->d_name);
+            copy_file(from, to);
+            continue;
+        }
+        if (!key && !conf && strcmp(e->d_name, "paired_steamid.txt") && strcmp(e->d_name, "streaming_settings.bin"))
             continue;
         char from[512], to[512];
         if (snprintf(from, sizeof(from), NSTEAMLINK_DIR "/%s", e->d_name) < (int)sizeof(from) &&
