@@ -344,8 +344,10 @@ int sl_application_run(int argc, char **argv) {
         if (a->caldera_lib)
             a->caldera = sl_caldera_create();
     }
-    if (!offline && a->ui.update_check)
-        a->updater = start_updater(argc, argv);
+    /* Caldera: sin el actualizador de NSteamLink, que la cambiaría por la versión oficial.
+     * Las versiones nuevas las manda la PC. */
+    a->ui.update_check = false;
+    (void)start_updater;
     a->ui.now = a->ui.entered_at = sl_system_now();
     if (!stream_media_init(sl_log)) {
 #if NSL_DIAGNOSTICS

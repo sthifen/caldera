@@ -4,7 +4,7 @@ add_custom_command(OUTPUT "${NSL_I18N_DIR}/i18n_keys.h" "${NSL_I18N_DIR}/i18n_da
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/compile-i18n.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/i18n" "${NSL_I18N_DIR}"
     DEPENDS "${CMAKE_SOURCE_DIR}/scripts/compile-i18n.py"
-        resources/i18n/zh-CN.json resources/i18n/en.json VERBATIM)
+        resources/i18n/zh-CN.json resources/i18n/es.json VERBATIM)
 add_custom_target(nsl_i18n DEPENDS "${NSL_I18N_DIR}/i18n_keys.h" "${NSL_I18N_DIR}/i18n_data.h")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)

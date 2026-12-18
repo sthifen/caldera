@@ -21,7 +21,8 @@ def formats(text):
 
 def compile_catalogs(source, output):
     catalogs = [json.loads((source / f'{lang}.json').read_text(), object_pairs_hook=unique)
-                for lang in ('zh-CN', 'en')]
+                # Caldera: el español ocupa el lugar del inglés (en.json sigue siendo el de origen).
+                for lang in ('zh-CN', 'es')]
     keys = sorted(catalogs[0])
     for catalog in catalogs:
         if set(catalog) != set(keys):

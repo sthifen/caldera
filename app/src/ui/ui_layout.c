@@ -369,9 +369,8 @@ void sl_ui_layout(sl_ui_model *m) {
                       sl_tr(sl_i18n_language() == SL_LANG_ZH_CN ? SL_T_CHINESE
                             : sl_i18n_language() == SL_LANG_EN  ? SL_T_ENGLISH
                                                                 : SL_T_SYSTEM_LANGUAGE));
-            row(l, 1, sl_tr(SL_T_UPDATE_CHECK), SL_UPDATE_CHECK, 0);
-            row(l, 2, sl_tr(SL_T_SHORTCUT), SL_OPEN_SHORTCUT, 0);
-            value_row(l, 3, sl_tr(SL_T_GUIDE_KEY), SL_OPEN_GUIDE_KEY,
+            row(l, 1, sl_tr(SL_T_SHORTCUT), SL_OPEN_SHORTCUT, 0);
+            value_row(l, 2, sl_tr(SL_T_GUIDE_KEY), SL_OPEN_GUIDE_KEY,
                       sl_tr(m->guide_key == SL_GUIDE_KEY_CAPTURE ? SL_T_GUIDE_KEY_CAPTURE
                                                                : SL_T_GUIDE_KEY_OFF));
             break;

@@ -271,6 +271,45 @@ def asegurar_modo_switch():
     preparar("la Switch abrió Caldera")
 
 
+# --- Mantener la PC despierta ------------------------------------------------------
+# GNOME suspende la PC si nadie toca teclado ni ratón, y el control de la Switch no
+# cuenta. Mientras haya stream, o Caldera esté abierta, no se duerme (ni al bajar
+# la tapa). La pantalla sí se apaga.
+_contacto = {"hasta": 0.0}
+
+
+def despierta():
+    """Órdenes que frenan la suspensión por inactividad (GNOME) y por la tapa (logind)."""
+    quien = "Caldera"
+    return [["gnome-session-inhibit", "--app-id", quien, "--reason", "Jugando desde la Switch",
+             "--inhibit", "suspend", "--inhibit-only"],
+            ["systemd-inhibit", "--what=handle-lid-switch", f"--who={quien}",
+             "--why=Jugando desde la Switch", "sleep", "infinity"]]
+
+
+def vigia_sueno():
+    procesos = []
+    while True:
+        quiere = _sesion["activa"] or preparando() or time.time() < _contacto["hasta"]
+        vivos = [p for p in procesos if p.poll() is None]
+        if quiere and not vivos:
+            for orden in despierta():
+                try:
+                    vivos.append(subprocess.Popen(orden, stdout=subprocess.DEVNULL,
+                                                  stderr=subprocess.DEVNULL))
+                except OSError as e:
+                    say("no pude mantener despierta la PC:", e)
+            say("la PC no se dormirá mientras juegas")
+        elif not quiere and vivos:
+            for p in vivos:
+                p.terminate()
+                p.wait()
+            vivos = []
+            say("la PC ya puede dormirse")
+        procesos = vivos
+        time.sleep(2)
+
+
 # --- Discos con bibliotecas de Steam ---------------------------------------------
 
 def discos_de_steam():
@@ -428,6 +467,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/library":
                 if not self.client_address[0].startswith("127."):
+                    _contacto["hasta"] = time.time() + 180  # Caldera pregunta cada 20 s
                     asegurar_modo_switch()
                 lines = [f"{a}\t{i}\t{t}\t{m}\t{n.replace(chr(9), ' ').replace(chr(10), ' ')}"
                          for a, i, t, m, n in library()]
@@ -492,6 +532,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, b"on\n" if on else b"off\n")
             if self.path == "/api/suspend":
                 say("suspendiendo la PC")
+                _contacto["hasta"] = 0.0
                 self._send(200, b"ok\n")
                 threading.Timer(1.5, lambda: subprocess.run(["systemctl", "suspend"])).start()
                 return
@@ -704,6 +745,7 @@ def main():
     _sesion["activa"] = sesion_inicial()
     threading.Thread(target=vigia, daemon=True).start()
     threading.Thread(target=vigia_discos, daemon=True).start()
+    threading.Thread(target=vigia_sueno, daemon=True).start()
     say(f"Caldera ayudante en el puerto {PORT}, gracia {GRACIA}s")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
