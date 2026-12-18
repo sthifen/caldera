@@ -282,6 +282,8 @@ static void *worker(void *ctx) {
             char path[64];
             if (req == SL_CALDERA_REQ_INSTALL)
                 snprintf(path, sizeof(path), "/api/install/%u", (unsigned)appid);
+            else if (req == SL_CALDERA_REQ_FPS)
+                snprintf(path, sizeof(path), "/api/fps");
             else
                 snprintf(path, sizeof(path), "/api/suspend");
             request(c, address, path, true, 4096, NULL, NULL);

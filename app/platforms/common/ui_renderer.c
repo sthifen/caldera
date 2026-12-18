@@ -1521,7 +1521,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
         uint64_t elapsed = m->now - m->stream_started_at;
         if (elapsed < 4200) {
             Uint8 alpha = elapsed < 2800 ? 255 : (Uint8)((4200 - elapsed) * 255 / 1400);
-            const char *before = "Overlay de Steam", *after = "· mantener: menú";
+            const char *before = "FPS", *after = "· mantener: menú";
             int before_w = text_width(r, before, 26), after_w = text_width(r, after, 26);
             int total = before_w + after_w + 96 + 32 + 48;
             int left = (1280 - total) / 2;

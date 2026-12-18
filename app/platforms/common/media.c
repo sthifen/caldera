@@ -103,8 +103,6 @@ static SDL_JoystickID hid_controller_id = -1;
 static int hid_controller_index = -1;
 static atomic_bool input_gate;
 static sl_guide_pulse capture_pulse; /* state_lock; belongs to the current HID session */
-static atomic_bool combo_guide;      /* Caldera: − + cortos piden un pulso Guide. */
-static uint64_t combo_guide_until;   /* main: mantiene el pulso permitido mientras dura. */
 static bool capture_configured;     /* main input owner only */
 static atomic_bool capture_blocked = true;
 #if NSL_DIAGNOSTICS
@@ -160,13 +158,8 @@ void sl_media_capture_guide(bool enabled) {
             sdl_exit_requested = true; /* Teardown retries restoration before loader return. */
     }
     bool request = sl_events_take_capture_guide();
-    if (atomic_exchange(&combo_guide, false)) {
-        request = true;
-        combo_guide_until = SDL_GetTicks64() + 600;
-    }
     pthread_mutex_lock(&state_lock);
-    bool combo_window = SDL_GetTicks64() < combo_guide_until;
-    allowed = (allowed || combo_window) && capture_ready_locked() && sl_events_foreground();
+    allowed = allowed && capture_ready_locked() && sl_events_foreground();
     sl_guide_pulse_tick(&capture_pulse, allowed, request, SDL_GetTicks64(),
                          capture_submit_locked, NULL);
 #if NSL_DIAGNOSTICS
@@ -2087,10 +2080,6 @@ void sl_media_neutral(void *context) {
 }
 void sl_media_input(const sl_input_event *e, void *context) {
     (void)context;
-    if (e->type == SL_GUIDE_REQUEST) {
-        atomic_store(&combo_guide, true);
-        return;
-    }
     pthread_mutex_lock(&state_lock);
     IHS_Session *session = hid_session;
     if (!session) {

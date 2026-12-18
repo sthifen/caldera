@@ -25,7 +25,8 @@ typedef enum sl_caldera_request {
     SL_CALDERA_REQ_NONE,
     SL_CALDERA_REQ_INSTALL,
     SL_CALDERA_REQ_SUSPEND,
-    SL_CALDERA_REQ_WAKE
+    SL_CALDERA_REQ_WAKE,
+    SL_CALDERA_REQ_FPS
 } sl_caldera_request;
 
 /* Parsea el TSV de /api/library. Devuelve el número de juegos leídos. */

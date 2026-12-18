@@ -8,6 +8,7 @@ Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
   GET  /api/info               MAC e IP de la red por donde sale la PC (para despertarla)
   POST /api/install/<appid>    pide a Steam que instale el juego en la PC
   POST /api/suspend            suspende la PC
+  POST /api/fps                prende/apaga el contador de FPS (MangoHud en el juego)
   POST /api/stop               cierra los juegos abiertos
 
 Además vigila el log de Remote Play: si la Switch se desconecta y no vuelve en
@@ -199,6 +200,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, b"ok\n")
             if self.path == "/api/stop":
                 return self._send(200, f"{stop_games()}\n".encode())
+            if self.path == "/api/fps":
+                on = toggle_fps()
+                say("contador FPS", "on" if on else "off")
+                return self._send(200, b"on\n" if on else b"off\n")
             if self.path == "/api/suspend":
                 say("suspendiendo la PC")
                 self._send(200, b"ok\n")
@@ -208,6 +213,29 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             say("error POST", self.path, e)
             self._send(503, str(e).encode())
+
+
+# --- Contador de FPS ----------------------------------------------------------
+# modo-switch lanza Steam con MANGOHUD=1 y este archivo; MangoHud lo vigila con
+# inotify y aplica los cambios en vivo, dibujando dentro del juego (sale en el stream).
+FPS_CONF = Path.home() / ".config/MangoHud/caldera.conf"
+FPS_BASE = """fps
+frametime=0
+gpu_stats
+cpu_stats
+horizontal
+hud_compact
+position=top-left
+font_size=22
+background_alpha=0.35
+"""
+
+
+def toggle_fps():
+    FPS_CONF.parent.mkdir(parents=True, exist_ok=True)
+    on = FPS_CONF.exists() and "no_display" in FPS_CONF.read_text()
+    FPS_CONF.write_text(FPS_BASE + ("" if on else "no_display\n"))
+    return on
 
 
 # --- Vigía -------------------------------------------------------------------

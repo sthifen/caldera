@@ -288,13 +288,15 @@ void sl_input_event_handle(sl_input_router *r, const sl_input_event *e, uint64_t
             }
             if (!e->value) {
                 if (r->combo && now - r->combo_at < 800) {
-                    /* − + cortos: Guide de Steam (overlay) en vez de mandar − y +. */
+                    /* − + cortos no llegan al juego. */
                     r->pending_count = 0;
                     r->first_at = r->combo_at = 0;
                     r->combo = false;
                     r->release |= r->held & MENU_KEYS;
-                    sl_input_event guide = {.type = SL_GUIDE_REQUEST};
-                    send(r, &guide);
+                    /* − + cortos: contador de FPS en la PC (el overlay de Steam
+                     * sale negro en la pantalla virtual de gamescope). */
+                    r->ui->caldera_request = SL_CALDERA_REQ_FPS;
+                    r->ui->caldera_request_appid = 0;
                 } else
                     flush(r);
             }
