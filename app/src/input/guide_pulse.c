@@ -25,14 +25,14 @@ void sl_guide_pulse_tick(sl_guide_pulse *p, bool allowed, bool request, uint64_t
         return;
     if (!p->held && request) {
         p->held = true;
-        p->deadline = now + 250; /* Bounded cancellation even with zero submissions. */
+        p->deadline = now + 400; /* Bounded cancellation even with zero submissions. */
         p->retry_at = 0;
     }
     if (p->held && !p->admitted && now >= p->retry_at) {
         if (submit(context, true)) {
             p->admitted = true;
             /* This is pulse duration, NOT the evidence of submission. */
-            p->release_at = now + 50;
+            p->release_at = now + 120; /* Caldera: más largo; Steam a veces ignoraba 50 ms. */
         } else
             p->retry_at = now + 20;
     }

@@ -282,7 +282,7 @@ void sl_input_event_handle(sl_input_router *r, const sl_input_event *e, uint64_t
             if (r->pending_count == 8)
                 flush(r);
             r->pending[r->pending_count++] = *e;
-            if ((r->held & MENU_KEYS) == MENU_KEYS && now - r->first_at <= 100 && !r->combo) {
+            if ((r->held & MENU_KEYS) == MENU_KEYS && now - r->first_at <= 220 && !r->combo) {
                 r->combo = true;
                 r->combo_at = now;
             }
@@ -309,7 +309,7 @@ void sl_input_tick(sl_input_router *r, uint64_t now) {
         if (r->combo && now - r->combo_at >= 800) {
             sl_ui_action(r->ui, SL_OPEN_MENU, 0);
             sl_input_sync(r);
-        } else if (!r->combo && now - r->first_at >= 100)
+        } else if (!r->combo && now - r->first_at >= 220)
             flush(r);
     }
     if (NSL_DIAGNOSTICS && r->ui->page == SL_MENU && r->debug_at && !r->debug_used &&
