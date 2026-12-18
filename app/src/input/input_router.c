@@ -286,8 +286,18 @@ void sl_input_event_handle(sl_input_router *r, const sl_input_event *e, uint64_t
                 r->combo = true;
                 r->combo_at = now;
             }
-            if (!e->value)
-                flush(r);
+            if (!e->value) {
+                if (r->combo && now - r->combo_at < 800) {
+                    /* − + cortos: Guide de Steam (overlay) en vez de mandar − y +. */
+                    r->pending_count = 0;
+                    r->first_at = r->combo_at = 0;
+                    r->combo = false;
+                    r->release |= r->held & MENU_KEYS;
+                    sl_input_event guide = {.type = SL_GUIDE_REQUEST};
+                    send(r, &guide);
+                } else
+                    flush(r);
+            }
             return;
         }
     }

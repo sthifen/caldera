@@ -24,7 +24,8 @@ typedef enum sl_input_type {
     SL_TOUCH_DOWN,
     SL_TOUCH_MOVE,
     SL_TOUCH_UP,
-    SL_FOCUS_LOST
+    SL_FOCUS_LOST,
+    SL_GUIDE_REQUEST /* Caldera: − + cortos abren el overlay de Steam (botón Guide). */
 } sl_input_type;
 typedef struct sl_input_event {
     sl_input_type type;

@@ -56,10 +56,11 @@ struct sl_ui_renderer {
     } titles[16];
     sl_gfx_frect focus_from, focus_to, focus_box;
 };
-static sl_gfx_color bg = {18, 20, 25, 255}, panel = {32, 35, 42, 255},
-                    accent = {114, 199, 242, 255}, fg = {239, 242, 246, 255},
-                    muted = {162, 170, 184, 255}, green = {154, 218, 104, 255},
-                    amber = {241, 190, 104, 255}, violet = {179, 158, 238, 255},
+/* Paleta Caldera: azul noche con acento azul (menú de stream, diálogos y ajustes). */
+static sl_gfx_color bg = {12, 18, 28, 255}, panel = {22, 31, 46, 255},
+                    accent = {26, 159, 255, 255}, fg = {239, 242, 246, 255},
+                    muted = {170, 184, 202, 255}, green = {120, 214, 120, 255},
+                    amber = {241, 190, 104, 255}, violet = {150, 170, 255, 255},
                     coral = {239, 130, 130, 255};
 static void rect(sl_gfx *r, sl_gfx_rect box, sl_gfx_color c) {
     sl_gfx_draw_color(r, c.r, c.g, c.b, c.a);
@@ -1200,8 +1201,8 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
         sl_gfx_rect box = {l->panel_x, l->panel_y, l->panel_w, l->panel_h};
         if (l->drawer) {
             rect(r->renderer, box, panel);
-            rect(r->renderer, (sl_gfx_rect){box.x, 0, 1, 720}, (sl_gfx_color){77, 82, 94, 150});
-            rect(r->renderer, (sl_gfx_rect){784, 139, 456, 1}, (sl_gfx_color){59, 63, 73, 255});
+            rect(r->renderer, (sl_gfx_rect){box.x, 0, 1, 720}, (sl_gfx_color){60, 90, 130, 150});
+            rect(r->renderer, (sl_gfx_rect){784, 139, 456, 1}, (sl_gfx_color){40, 56, 80, 255});
             draw_text(r, sl_tr(SL_T_BRAND), 784, 29, 440, 42, 24, muted);
         } else {
             for (int i = 20; i > 0; i -= 2)
@@ -1209,7 +1210,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
                         (sl_gfx_rect){box.x - i, box.y - i + 8, box.w + i * 2, box.h + i * 2},
                         16 + i, (sl_gfx_color){0, 0, 0, 6});
             rounded(r->renderer, (sl_gfx_rect){box.x - 1, box.y - 1, box.w + 2, box.h + 2}, 17,
-                    (sl_gfx_color){73, 77, 86, 255});
+                    (sl_gfx_color){48, 70, 104, 255});
             rounded(r->renderer, box, 16, panel);
         }
     }
@@ -1369,21 +1370,20 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
             role = amber;
         bool plain =
             tab || (footer && !c->primary) || shoulder || (c->action == SL_START && !c->primary);
-        sl_gfx_color ink = focused || (c->primary && !tab) ? bg : fg;
+        sl_gfx_color ink = fg; /* Caldera: siempre texto claro; la selección es azul. */
         if (l->compact) {
-            /* White always means the explicitly labelled A action. */
-            ink = c->primary ? bg : fg;
-            rounded(r->renderer, box, 9, c->primary ? fg : (sl_gfx_color){43, 47, 57, 255});
+            /* Azul = la acción A rotulada. */
+            rounded(r->renderer, box, 12, c->primary ? accent : (sl_gfx_color){34, 46, 66, 255});
         } else if (card) {
             ink = fg;
-            rounded(r->renderer, box, 14, focused ? (sl_gfx_color){52, 62, 78, 255} : panel);
+            rounded(r->renderer, box, 14, focused ? (sl_gfx_color){36, 56, 86, 255} : panel);
         } else if (menu_row) {
             if (focused)
-                rounded(r->renderer, box, 8, fg);
+                rounded(r->renderer, box, 12, accent);
             if (c->kind == SL_CONTROL_RADIO) {
                 int x = box.x + 23, y = box.y + (box.h - 26) / 2;
-                sl_gfx_color surface = focused ? fg : panel;
-                sl_gfx_color ring = focused ? bg : muted;
+                sl_gfx_color surface = focused ? accent : panel;
+                sl_gfx_color ring = focused ? fg : muted;
                 rounded(r->renderer, (sl_gfx_rect){x, y, 26, 26}, 13, ring);
                 rounded(r->renderer, (sl_gfx_rect){x + 2, y + 2, 22, 22}, 11, surface);
                 if (c->arg == (c->action == SL_SET_RESOLUTION  ? (int)m->resolution
@@ -1392,7 +1392,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
                                : c->action == SL_SET_BANDWIDTH ? (int)m->store.bitrate_kbps
                                                                : (int)m->store.quality))
                     rounded(r->renderer, (sl_gfx_rect){x + 6, y + 6, 14, 14}, 7,
-                            focused ? bg : green);
+                            focused ? fg : accent);
             } else {
                 sl_gfx_color tile = mix(panel, role, .16f);
                 int tile_y = box.y + (box.h - 44) / 2;
@@ -1400,13 +1400,13 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
                 action_icon(r->renderer, c->action, box.x + 21, tile_y + 7, role);
             }
         } else if (!plain || focused) {
-            sl_gfx_color fill = focused              ? fg
-                                : c->primary && !tab ? role
-                                                     : (sl_gfx_color){43, 47, 57, 255};
+            sl_gfx_color fill = focused              ? accent
+                                : c->primary && !tab ? accent
+                                                     : (sl_gfx_color){34, 46, 66, 255};
             if (c->primary && !tab)
-                fill = focused ? mix(role, fg, .18f) : role;
+                fill = focused ? mix(accent, fg, .22f) : accent;
             if (disabled_submenu)
-                fill = (sl_gfx_color){26, 28, 34, 255};
+                fill = (sl_gfx_color){18, 26, 38, 255};
             rounded(r->renderer, box, c->action == SL_RECENT ? 14 : 9, fill);
         }
         int size = c->action == SL_RECENT ? 30 : footer ? 26 : 30;
@@ -1445,7 +1445,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
         if (value_width && centered)
             draw_text(r, c->value, box.x + box.w - 52 - value_width,
                       centered_y(r, c->value, 24, box.y, box.h, value_width + 2), value_width + 2,
-                      box.h, 24, focused ? bg : muted);
+                      box.h, 24, focused ? fg : muted);
         if (c->action == SL_RECENT) {
             sl_gfx_color game_color = c->disabled ? muted : c->arg % 2 ? amber : violet;
             sl_gfx_rect art = {box.x + 8, box.y + 8, box.w - 16, box.h - 72};
@@ -1475,18 +1475,18 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
                 bool enabled = c->action == SL_FEC            ? m->store.unreliable_fec
                                : c->action == SL_UPDATE_CHECK ? m->update_check
                                                               : m->store.sound;
-                sl_gfx_color track = enabled ? green : muted;
+                sl_gfx_color track = enabled ? (focused ? fg : accent) : muted;
                 int tx = box.x + box.w - 74, ty = box.y + (box.h - 28) / 2;
                 rounded(r->renderer, (sl_gfx_rect){tx, ty, 50, 28}, 14, track);
                 rounded(r->renderer, (sl_gfx_rect){tx + (enabled ? 25 : 3), ty + 3, 22, 22}, 11,
                         bg);
             } else if (c->kind == SL_CONTROL_SUBMENU && !c->disabled)
-                chevron(r->renderer, box.x + box.w - 35, box.y + box.h / 2, focused ? bg : muted);
+                chevron(r->renderer, box.x + box.w - 35, box.y + box.h / 2, focused ? fg : muted);
             if (value_width) {
                 int value_x = box.x + box.w - 56 - value_width;
                 draw_text(r, c->value, value_x,
                           centered_y(r, c->value, 24, c->y, c->h, value_width + 2), value_width + 2,
-                          c->h, 24, disabled_submenu ? disabled_ink : focused ? bg : muted);
+                          c->h, 24, disabled_submenu ? disabled_ink : focused ? fg : muted);
             }
         }
         sl_gfx_clip(r->renderer, card ? &clip : &box);
@@ -1521,7 +1521,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
         uint64_t elapsed = m->now - m->stream_started_at;
         if (elapsed < 4200) {
             Uint8 alpha = elapsed < 2800 ? 255 : (Uint8)((4200 - elapsed) * 255 / 1400);
-            const char *before = sl_tr(SL_T_HOLD_TOGETHER), *after = sl_tr(SL_T_OPEN_MENU);
+            const char *before = "Overlay de Steam", *after = "· mantener: menú";
             int before_w = text_width(r, before, 26), after_w = text_width(r, after, 26);
             int total = before_w + after_w + 96 + 32 + 48;
             int left = (1280 - total) / 2;
