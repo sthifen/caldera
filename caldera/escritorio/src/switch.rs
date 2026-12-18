@@ -1,9 +1,7 @@
 //! La Switch por USB (MTP, p. ej. DBI): ver qué Caldera tiene y mandarle la nueva.
 
 use crate::sistema::{correr, home, salida};
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 const CARPETA: &str = "switch/nsteamlink";
@@ -37,11 +35,16 @@ pub struct Local {
 
 /// Busca la Switch entre los dispositivos MTP.
 pub fn buscar() -> Switch {
-    let Some(lista) = salida("gio", &["list", "mtp://"]) else { return Switch::default() };
-    for dev in lista.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if !dev.to_lowercase().contains("nintendo") && !dev.to_lowercase().contains("switch") {
+    // Las Switch montadas por MTP aparecen en `gio mount -l` como "-> mtp://Nintendo_…/".
+    let Some(lista) = salida("gio", &["mount", "-l"]) else { return Switch::default() };
+    let mut vistos = Vec::new();
+    for uri in lista.lines().filter_map(|l| l.split("-> ").nth(1)).map(str::trim) {
+        let Some(dev) = uri.strip_prefix("mtp://").map(|d| d.trim_end_matches('/')) else { continue };
+        let bajo = dev.to_lowercase();
+        if (!bajo.contains("nintendo") && !bajo.contains("switch")) || vistos.contains(&dev.to_string()) {
             continue;
         }
+        vistos.push(dev.to_string());
         let base = format!("mtp://{dev}");
         let Some(almacenes) = salida("gio", &["list", &format!("{base}/")]) else { continue };
         let sd = almacenes
@@ -94,10 +97,11 @@ pub fn enviar(sd: &str, l: &Local) -> Result<String, String> {
     correr("gio", &["copy", &l.ruta.to_string_lossy(), &destino]).map_err(|e| format!("No se pudo copiar: {e}"))?;
     let marca = format!("{dir}/{MARCA}");
     let _ = correr("gio", &["remove", &marca]);
-    let mut hijo = Command::new("gio").args(["save", &marca]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    if let Some(mut entrada) = hijo.stdin.take() {
-        let _ = writeln!(entrada, "{}", l.sha);
-    }
-    let _ = hijo.wait();
+    // MTP no acepta escrituras en flujo (gio save): se copia un archivo temporal.
+    let tmp = std::env::temp_dir().join(format!("caldera-{}.sha256", std::process::id()));
+    std::fs::write(&tmp, format!("{}\n", l.sha)).map_err(|e| e.to_string())?;
+    let r = correr("gio", &["copy", &tmp.to_string_lossy(), &marca]);
+    let _ = std::fs::remove_file(&tmp);
+    r.map_err(|e| format!("Se copió la app, pero no la marca de versión: {e}"))?;
     Ok("Caldera enviada a la Switch. Cerrá y abrí NSteamLink para usarla.".into())
 }
