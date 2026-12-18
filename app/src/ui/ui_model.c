@@ -110,6 +110,12 @@ static int caldera_count(const sl_ui_model *m) {
     int view[SL_CALDERA_MAX];
     return sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
 }
+static float caldera_grid_limit(const sl_ui_model *m, int n) {
+    int rows = (n + SL_CALDERA_GRID_COLS - 1) / SL_CALDERA_GRID_COLS;
+    float content = SL_CALDERA_GRID_TOP + rows * SL_CALDERA_GRID_ROW + 24.f;
+    (void)m;
+    return fmaxf(0.f, content - 660.f);
+}
 static void caldera_select(sl_ui_model *m, int index) {
     int n = caldera_count(m);
     if (!n)
@@ -122,14 +128,46 @@ static void caldera_select(sl_ui_model *m, int index) {
         m->caldera_sel_at = m->now;
     m->caldera_sel = index;
     m->focus = SL_CALDERA_CARD_ID + index;
-    /* La tarjeta elegida es más ancha: que quepa entera en la fila. */
-    float left = index * SL_CALDERA_STEP, right = left + SL_CALDERA_SEL_W;
-    float limit = fmaxf(0.f, (float)((n - 1) * SL_CALDERA_STEP + SL_CALDERA_SEL_W) - SL_CALDERA_ROW_W);
-    if (left - SL_CALDERA_STEP < m->caldera_target)
-        m->caldera_target = left - SL_CALDERA_STEP;
-    if (right + SL_CALDERA_STEP > m->caldera_target + SL_CALDERA_ROW_W)
-        m->caldera_target = right + SL_CALDERA_STEP - SL_CALDERA_ROW_W;
-    m->caldera_target = fmaxf(0.f, fminf(limit, m->caldera_target));
+    if (m->caldera_tab == 1) {
+        /* Cuadrícula: la fila elegida a la vista, con algo de aire. */
+        float top = SL_CALDERA_GRID_TOP + (index / SL_CALDERA_GRID_COLS) * SL_CALDERA_GRID_ROW;
+        if (top - 40.f < m->caldera_target + SL_CALDERA_GRID_TOP)
+            m->caldera_target = top - 40.f - SL_CALDERA_GRID_TOP;
+        if (top + SL_CALDERA_GRID_H + 30.f > m->caldera_target + 660.f)
+            m->caldera_target = top + SL_CALDERA_GRID_H + 30.f - 660.f;
+        m->caldera_target = fmaxf(0.f, fminf(caldera_grid_limit(m, n), m->caldera_target));
+    }
+}
+/* Ancho extra de una tarjeta según su distancia a la selección animada (efecto dock). */
+static float caldera_grow(float distance) {
+    float t = fmaxf(0.f, 1.f - fabsf(distance));
+    return t * t * (3.f - 2.f * t);
+}
+void sl_ui_caldera_card(const sl_ui_model *m, int i, int *x, int *y, int *w, int *h) {
+    if (m->caldera_tab == 1) {
+        *w = SL_CALDERA_GRID_W;
+        *h = SL_CALDERA_GRID_H;
+        *x = SL_CALDERA_GRID_LEFT + (i % SL_CALDERA_GRID_COLS) * (SL_CALDERA_GRID_W + SL_CALDERA_GRID_GAP);
+        *y = SL_CALDERA_GRID_TOP + (i / SL_CALDERA_GRID_COLS) * SL_CALDERA_GRID_ROW -
+             (int)m->caldera_scroll;
+        return;
+    }
+    float pos = m->caldera_pos;
+    float extra = SL_CALDERA_SEL_W - SL_CALDERA_CARD_W;
+    /* Suma de lo que crecieron las tarjetas anteriores. */
+    float before = 0.f;
+    int first = (int)floorf(pos) - 1;
+    for (int j = first < 0 ? 0 : first; j < i && j <= first + 3; ++j)
+        before += caldera_grow(j - pos) * extra;
+    if (i > first + 3)
+        before = extra; /* Lejos a la derecha: ya pasó todo el crecimiento. */
+    /* La selección se queda en la tercera posición; la fila se desliza. */
+    float scroll = fmaxf(0.f, pos - 2.f) * (SL_CALDERA_CARD_W + SL_CALDERA_GAP);
+    float g = caldera_grow(i - pos);
+    *w = (int)(SL_CALDERA_CARD_W + extra * g + .5f);
+    *h = (int)(SL_CALDERA_CARD_H + (SL_CALDERA_SEL_H - SL_CALDERA_CARD_H) * g + .5f);
+    *x = (int)(SL_CALDERA_LEFT + i * (SL_CALDERA_CARD_W + SL_CALDERA_GAP) + before - scroll + .5f);
+    *y = SL_CALDERA_ROW_BOTTOM - *h;
 }
 float sl_ui_scroll_limit(const sl_ui_model *m) {
     int width = sl_ui_game_count(m) * SL_CARD_STEP - (SL_CARD_STEP - SL_CARD_WIDTH);
@@ -240,9 +278,14 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
             m->games_scroll = m->games_target;
     }
     if (m->page == SL_HOME) {
-        m->caldera_scroll += (m->caldera_target - m->caldera_scroll) * (1.f - expf(-dt / 70.f));
+        /* Suavizado exponencial tipo macOS: rápido al inicio, se asienta sin rebote. */
+        float k = 1.f - expf(-dt / 85.f);
+        m->caldera_scroll += (m->caldera_target - m->caldera_scroll) * k;
         if (fabsf(m->caldera_target - m->caldera_scroll) < .25f)
             m->caldera_scroll = m->caldera_target;
+        m->caldera_pos += ((float)m->caldera_sel - m->caldera_pos) * k;
+        if (fabsf((float)m->caldera_sel - m->caldera_pos) < .002f)
+            m->caldera_pos = (float)m->caldera_sel;
     }
     if (m->leaving && now >= m->leave_at + 160)
         back_now(m);
@@ -359,6 +402,14 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
                     m->focus = SL_CALDERA_CARD_ID + m->caldera_sel;
                 else
                     caldera_select(m, m->caldera_sel + (a == SL_LEFT ? -1 : 1));
+            } else if (m->caldera_tab == 1) {
+                int next = m->caldera_sel + (a == SL_UP ? -SL_CALDERA_GRID_COLS : SL_CALDERA_GRID_COLS);
+                if (next >= 0 && next < caldera_count(m))
+                    caldera_select(m, next);
+                else if (a == SL_DOWN && m->caldera_sel / SL_CALDERA_GRID_COLS <
+                                             (caldera_count(m) - 1) / SL_CALDERA_GRID_COLS)
+                    caldera_select(m, caldera_count(m) - 1);
+                m->focus = SL_CALDERA_CARD_ID + m->caldera_sel;
             } else if (a == SL_UP)
                 m->focus = 60;
             else
@@ -423,6 +474,7 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
             m->caldera_tab = arg;
             m->caldera_sel = 0;
             m->caldera_target = m->caldera_scroll = 0;
+            m->caldera_pos = 0;
             m->caldera_sel_at = m->now;
         }
         m->focus = SL_CALDERA_CARD_ID;

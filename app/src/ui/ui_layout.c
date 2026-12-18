@@ -83,20 +83,18 @@ static void caldera_layout(sl_ui_model *m, sl_layout *l) {
     button(l, 61, 500, 16, 130, 44, "Inicio", SL_CALDERA_TAB, 0, m->caldera_tab == 0);
     button(l, 62, 640, 16, 170, 44, "Biblioteca", SL_CALDERA_TAB, 1, m->caldera_tab == 1);
     const sl_caldera_game *g = sl_ui_caldera_selected(m);
-    button(l, 60, 64, 292, 250, 60, g && !g->installed ? "Instalar en la PC" : "Jugar",
-           SL_CALDERA_PLAY, 0, true);
+    if (m->caldera_tab == 0)
+        button(l, 60, 64, 292, 250, 60, g && !g->installed ? "Instalar en la PC" : "Jugar",
+               SL_CALDERA_PLAY, 0, true);
     int view[SL_CALDERA_MAX];
     int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
-    for (int i = 0; i < n && l->count < 40; ++i) {
-        bool on = i == m->caldera_sel;
-        int x = SL_CALDERA_LEFT + i * SL_CALDERA_STEP - (int)m->caldera_scroll +
-                (i > m->caldera_sel ? SL_CALDERA_SEL_W - SL_CALDERA_CARD_W : 0);
-        int w = on ? SL_CALDERA_SEL_W : SL_CALDERA_CARD_W;
-        int h = on ? SL_CALDERA_SEL_H : SL_CALDERA_CARD_H;
-        if (x + w < 0 || x > 1280)
+    for (int i = 0; i < n && l->count < 42; ++i) {
+        int x, y, w, h;
+        sl_ui_caldera_card(m, i, &x, &y, &w, &h);
+        if (x + w < 0 || x > 1280 || y + h < 70 || y > 668)
             continue;
-        button(l, SL_CALDERA_CARD_ID + i, x, SL_CALDERA_ROW_BOTTOM - h, w, h,
-               m->caldera->games[view[i]].name, SL_CALDERA_GAME, i, on);
+        button(l, SL_CALDERA_CARD_ID + i, x, y, w, h, m->caldera->games[view[i]].name,
+               SL_CALDERA_GAME, i, i == m->caldera_sel);
     }
     /* Pie: también tocables. */
     button(l, 5, 1150, 672, 100, 44, "Salir", SL_BACK, 0, false);

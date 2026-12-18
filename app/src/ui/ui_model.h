@@ -230,7 +230,8 @@ typedef struct sl_ui_model {
     /* Caldera: biblioteca del ayudante de la PC (propiedad de la aplicación). */
     const sl_caldera_library *caldera;
     int caldera_tab, caldera_sel;
-    float caldera_scroll, caldera_target;
+    float caldera_scroll, caldera_target; /* Cuadrícula: desplazamiento vertical. */
+    float caldera_pos;                    /* Selección animada (fila). */
     uint64_t caldera_sel_at;
     sl_caldera_request caldera_request; /* Lo consume la aplicación. */
     uint32_t caldera_request_appid;
@@ -270,6 +271,16 @@ void sl_ui_release_games(sl_ui_model *, float velocity);
 #define SL_CALDERA_ROW_W     1152
 #define SL_CALDERA_ROW_BOTTOM 650
 #define SL_CALDERA_CARD_ID   1000
+#define SL_CALDERA_GAP       18
+#define SL_CALDERA_GRID_COLS 7
+#define SL_CALDERA_GRID_W    140
+#define SL_CALDERA_GRID_H    210
+#define SL_CALDERA_GRID_GAP  22
+#define SL_CALDERA_GRID_ROW  240
+#define SL_CALDERA_GRID_TOP  150
+#define SL_CALDERA_GRID_LEFT 84
 bool sl_ui_caldera(const sl_ui_model *);
 int sl_ui_caldera_view(const sl_ui_model *, int *out, int capacity);
 const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *);
+/* Rectángulo animado de la tarjeta i de la vista actual (fila o cuadrícula). */
+void sl_ui_caldera_card(const sl_ui_model *, int index, int *x, int *y, int *w, int *h);

@@ -10,7 +10,7 @@ Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
   POST /api/stop               cierra los juegos abiertos
 
 Además vigila el log de Remote Play: si la Switch se desconecta y no vuelve en
-CALDERA_GRACIA segundos (90 por defecto), cierra el juego que quedó abierto.
+CALDERA_GRACIA segundos (45 por defecto), cierra el juego que quedó abierto.
 
 Habla con Steam por su depurador CEF local (127.0.0.1:8080, SharedJSContext).
 """
@@ -30,7 +30,7 @@ import websockets
 from PIL import Image
 
 PORT = int(os.environ.get("CALDERA_PORT", "8796"))
-GRACIA = int(os.environ.get("CALDERA_GRACIA", "90"))
+GRACIA = int(os.environ.get("CALDERA_GRACIA", "45"))
 STEAM = os.path.expanduser("~/.local/share/Steam")
 LOG = os.path.join(STEAM, "logs/streaming_log.txt")
 CACHE = os.path.expanduser("~/.cache/caldera")

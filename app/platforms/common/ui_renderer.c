@@ -34,6 +34,8 @@ struct sl_ui_renderer {
         uint64_t used, ready_at;
         sl_gfx_texture *texture;
     } cal_art[CALDERA_ART];
+    uint32_t cal_hero_now, cal_hero_before, cal_hero_shown;
+    uint64_t cal_hero_at;
     struct {
         uint64_t id, used, ready_at;
         sl_gfx_texture *texture, *blurred, *grayscale;
@@ -757,9 +759,32 @@ static void draw_cover(sl_ui_renderer *r, uint64_t id, sl_gfx_rect box, uint64_t
     sl_gfx_copy(r->renderer, texture, NULL, &target);
 }
 /* ---- Caldera: portada estilo Big Picture --------------------------------- */
-static const sl_gfx_color cal_bg = {11, 16, 22, 255}, cal_ember = {255, 122, 61, 255},
-                          cal_ember_soft = {255, 176, 138, 255}, cal_fg = {238, 243, 248, 255},
-                          cal_muted = {185, 196, 208, 255}, cal_dark = {26, 13, 5, 255};
+static const sl_gfx_color cal_bg = {12, 18, 28, 255}, cal_blue = {26, 159, 255, 255},
+                          cal_blue_soft = {130, 196, 255, 255}, cal_fg = {238, 243, 248, 255},
+                          cal_muted = {178, 192, 208, 255}, cal_ink = {6, 18, 34, 255};
+
+static float cal_ease(float t) {
+    t = fmaxf(0.f, fminf(1.f, t));
+    return 1.f - powf(1.f - t, 3.f);
+}
+
+/* Esquinas redondeadas horneadas en el alfa de la portada (el fondo cambia, no hay máscara). */
+static void caldera_round(sl_artwork_image *im, int radius) {
+    for (int y = 0; y < radius; ++y)
+        for (int x = 0; x < radius; ++x) {
+            float dx = radius - x - .5f, dy = radius - y - .5f;
+            float d = sqrtf(dx * dx + dy * dy) - radius;
+            float a = fmaxf(0.f, fminf(1.f, .5f - d));
+            if (a >= 1.f)
+                continue;
+            int xs[2] = {x, im->width - 1 - x}, ys[2] = {y, im->height - 1 - y};
+            for (int i = 0; i < 2; ++i)
+                for (int j = 0; j < 2; ++j) {
+                    unsigned char *p = im->pixels + ((size_t)ys[j] * im->width + xs[i]) * 4;
+                    p[3] = (unsigned char)(p[3] * a);
+                }
+        }
+}
 
 static sl_gfx_texture *caldera_art(sl_ui_renderer *r, uint32_t appid, sl_caldera_art kind,
                                    uint64_t now, uint64_t *ready_at) {
@@ -779,6 +804,8 @@ static sl_gfx_texture *caldera_art(sl_ui_renderer *r, uint32_t appid, sl_caldera
         sl_artwork_image image;
         if (!sl_caldera_take_art(r->caldera, appid, kind, &image))
             return NULL;
+        if (kind == SL_CALDERA_COVER)
+            caldera_round(&image, 18);
         slot = oldest;
         sl_gfx_destroy_texture(r->cal_art[slot].texture);
         r->cal_art[slot].texture = sl_gfx_create_texture(r->renderer, SL_GFX_RGBA8, SL_GFX_STATIC,
@@ -799,17 +826,18 @@ static sl_gfx_texture *caldera_art(sl_ui_renderer *r, uint32_t appid, sl_caldera
     return r->cal_art[slot].texture;
 }
 
-static void caldera_flame(sl_gfx *g, int x, int y) {
-    /* Gota de fuego: ancho según la altura, con punta arriba. */
-    sl_gfx_draw_color(g, cal_ember.r, cal_ember.g, cal_ember.b, 255);
+static void caldera_logo(sl_gfx *g, int x, int y) {
+    /* Gota azul con brillo: el logo. */
+    sl_gfx_draw_color(g, cal_blue.r, cal_blue.g, cal_blue.b, 255);
     for (int k = 0; k < 28; ++k) {
         float t = k / 27.f;
-        float w = t < .55f ? 13.f * powf(t / .55f, 1.4f) : 13.f * sqrtf(1.f - powf((t - .55f) / .45f, 2.f));
+        float w = t < .55f ? 13.f * powf(t / .55f, 1.4f)
+                           : 13.f * sqrtf(fmaxf(0.f, 1.f - powf((t - .55f) / .45f, 2.f)));
         int half = (int)(w + .5f);
         if (half > 0)
             sl_gfx_line(g, x + 14 - half, y + k, x + 14 + half, y + k);
     }
-    sl_gfx_draw_color(g, 255, 214, 170, 255);
+    sl_gfx_draw_color(g, 200, 232, 255, 255);
     for (int k = 14; k < 26; ++k) {
         float t = (k - 14) / 11.f;
         int half = (int)(5.f * sinf(3.14159f * fminf(1.f, t * 1.2f)) + .5f);
@@ -850,38 +878,142 @@ static void caldera_meta(const sl_caldera_game *g, char *out, size_t size) {
              played, last);
 }
 
+/* Fondo con fundido cruzado entre el juego anterior y el nuevo. */
+static void caldera_backdrop(sl_ui_renderer *r, const sl_ui_model *m, const sl_caldera_game *sel,
+                             float strength) {
+    sl_gfx *g = r->renderer;
+    sl_gfx_rect full = {0, 0, 1280, 720};
+    uint32_t want = sel ? sel->appid : 0;
+    if (want != r->cal_hero_now) {
+        r->cal_hero_before = r->cal_hero_shown;
+        r->cal_hero_now = want;
+        r->cal_hero_at = m->now;
+    }
+    uint64_t ready = 0;
+    sl_gfx_texture *hero = caldera_art(r, want, SL_CALDERA_HERO, m->now, &ready);
+    sl_gfx_texture *before = r->cal_hero_before && r->cal_hero_before != want
+                                 ? caldera_art(r, r->cal_hero_before, SL_CALDERA_HERO, m->now, NULL)
+                                 : NULL;
+    float a = 0.f;
+    if (hero) {
+        uint64_t from = ready > r->cal_hero_at ? ready : r->cal_hero_at;
+        a = cal_ease((m->now - from) / 420.f);
+        r->cal_hero_shown = want;
+    }
+    if (before && a < 1.f) {
+        sl_gfx_texture_alpha(before, (Uint8)(255.f * strength));
+        sl_gfx_copy(g, before, NULL, &full);
+    }
+    if (hero) {
+        /* Leve acercamiento al entrar (Ken Burns corto). */
+        float zoom = 1.f + .04f * (1.f - a);
+        sl_gfx_frect box = {640.f - 640.f * zoom, 360.f - 360.f * zoom, 1280.f * zoom, 720.f * zoom};
+        sl_gfx_texture_alpha(hero, (Uint8)(255.f * a * strength));
+        sl_gfx_copy_f(g, hero, NULL, &box);
+    }
+}
+
+static void caldera_card(sl_ui_renderer *r, const sl_ui_model *m, const sl_caldera_game *game,
+                         sl_gfx_rect box, bool on, bool focused) {
+    sl_gfx *g = r->renderer;
+    if (on) {
+        float pulse = cal_ease((m->now - m->caldera_sel_at) / 220.f);
+        for (int k = 18; k > 0; k -= 3)
+            rounded(g, (sl_gfx_rect){box.x - k, box.y - k + 8, box.w + 2 * k, box.h + 2 * k},
+                    14 + k, (sl_gfx_color){26, 159, 255, (Uint8)(9 * pulse)});
+        rounded(g, (sl_gfx_rect){box.x - 4, box.y - 4, box.w + 8, box.h + 8}, 14,
+                focused ? cal_blue : (sl_gfx_color){26, 159, 255, 150});
+    } else {
+        for (int k = 8; k > 0; k -= 4)
+            rounded(g, (sl_gfx_rect){box.x - k / 2, box.y + k, box.w + k, box.h}, 12,
+                    (sl_gfx_color){0, 0, 0, 22});
+    }
+    uint64_t ready = 0;
+    sl_gfx_texture *cover = caldera_art(r, game->appid, SL_CALDERA_COVER, m->now, &ready);
+    float a = cover ? cal_ease((m->now - ready) / 260.f) : 0.f;
+    if (a < 1.f) {
+        uint32_t hsh = game->appid * 2654435761u;
+        rounded(g, box, 10,
+                (sl_gfx_color){(Uint8)(28 + (hsh >> 24) % 40), (Uint8)(38 + (hsh >> 16) % 40),
+                               (Uint8)(56 + (hsh >> 8) % 60), 255});
+        draw_text(r, game->name, box.x + 10, box.y + box.h - 82, box.w - 20, 74, 24, cal_fg);
+    }
+    if (cover) {
+        sl_gfx_texture_alpha(cover, (Uint8)(255.f * a));
+        sl_gfx_copy(g, cover, NULL, &box);
+    }
+    if (!game->installed) {
+        int cx = box.x + box.w - 22, cy = box.y + 22;
+        rounded(g, (sl_gfx_rect){cx - 15, cy - 15, 30, 30}, 15, (sl_gfx_color){0, 0, 0, 170});
+        sl_gfx_draw_color(g, 255, 255, 255, 255);
+        for (int k = -1; k <= 1; ++k) {
+            sl_gfx_line(g, cx + k, cy - 8, cx + k, cy + 4);
+            sl_gfx_line(g, cx - 6, cy - 1 + k, cx, cy + 5 + k);
+            sl_gfx_line(g, cx + 6, cy - 1 + k, cx, cy + 5 + k);
+        }
+        sl_gfx_line(g, cx - 7, cy + 9, cx + 7, cy + 9);
+        sl_gfx_line(g, cx - 7, cy + 10, cx + 7, cy + 10);
+    }
+}
+
 static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
     sl_gfx *g = r->renderer;
     const sl_layout *l = &m->layout;
     const sl_caldera_game *sel = sl_ui_caldera_selected(m);
+    bool grid = m->caldera_tab == 1;
     rect(g, (sl_gfx_rect){0, 0, 1280, 720}, cal_bg);
+    caldera_backdrop(r, m, sel, grid ? .45f : 1.f);
 
-    /* Fondo: arte del juego elegido, aparece suave al cambiar. */
-    if (sel) {
-        uint64_t ready = 0;
-        sl_gfx_texture *hero = caldera_art(r, sel->appid, SL_CALDERA_HERO, m->now, &ready);
-        if (hero) {
-            uint64_t since = m->now - (ready > m->caldera_sel_at ? ready : m->caldera_sel_at);
-            float a = fminf(1.f, since / 260.f);
-            sl_gfx_texture_alpha(hero, (Uint8)(255 * a));
-            sl_gfx_rect full = {0, 0, 1280, 720};
-            sl_gfx_copy(g, hero, NULL, &full);
+    /* Degradados: en la fila, izquierda + abajo; en la cuadrícula, velo parejo. */
+    if (grid)
+        rect(g, (sl_gfx_rect){0, 0, 1280, 720}, (sl_gfx_color){12, 18, 28, 200});
+    else {
+        for (int x = 0; x < 1280; x += 16) {
+            float t = x / 1280.f;
+            float a = t < .5f ? 240.f - 70.f * (t / .5f) : 170.f - 130.f * ((t - .5f) / .5f);
+            rect(g, (sl_gfx_rect){x, 0, 16, 720}, (sl_gfx_color){12, 18, 28, (Uint8)a});
+        }
+        for (int y = 330; y < 720; y += 6) {
+            float t = (y - 330) / 390.f;
+            rect(g, (sl_gfx_rect){0, y, 1280, 6},
+                 (sl_gfx_color){12, 18, 28, (Uint8)(255.f * fminf(1.f, t * 1.6f))});
         }
     }
-    /* Degradados: izquierda (texto legible) y abajo (fila de portadas). */
-    for (int x = 0; x < 1280; x += 16) {
-        float t = x / 1280.f;
-        float a = t < .5f ? 245.f - 70.f * (t / .5f) : 175.f - 135.f * ((t - .5f) / .5f);
-        rect(g, (sl_gfx_rect){x, 0, 16, 720}, (sl_gfx_color){11, 16, 22, (Uint8)a});
+
+    /* Portadas (antes que la barra, para que la cuadrícula pase por debajo). */
+    int view[SL_CALDERA_MAX];
+    int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
+    for (int k = m->caldera_sel - 3; k <= m->caldera_sel + (grid ? 21 : 9); ++k)
+        if (k >= 0 && k < n)
+            caldera_art(r, m->caldera->games[view[k]].appid, SL_CALDERA_COVER, m->now, NULL);
+    const sl_control *chosen = NULL;
+    for (int i = 0; i < l->count; ++i) {
+        const sl_control *c = &l->controls[i];
+        if (c->action != SL_CALDERA_GAME || c->arg < 0 || c->arg >= n)
+            continue;
+        if (c->arg == m->caldera_sel) {
+            chosen = c; /* La elegida va encima de todas. */
+            continue;
+        }
+        caldera_card(r, m, &m->caldera->games[view[c->arg]], (sl_gfx_rect){c->x, c->y, c->w, c->h},
+                     false, false);
     }
-    for (int y = 330; y < 720; y += 6) {
-        float t = (y - 330) / 390.f;
-        rect(g, (sl_gfx_rect){0, y, 1280, 6},
-             (sl_gfx_color){11, 16, 22, (Uint8)(255.f * fminf(1.f, t * 1.6f))});
+    if (chosen) {
+        sl_gfx_rect box = {chosen->x, chosen->y, chosen->w, chosen->h};
+        if (grid) {
+            /* Pop suave al elegir. */
+            float s = 1.f + .07f * cal_ease((m->now - m->caldera_sel_at) / 200.f);
+            int w = (int)(box.w * s), h = (int)(box.h * s);
+            box = (sl_gfx_rect){box.x - (w - box.w) / 2, box.y - (h - box.h) / 2, w, h};
+        }
+        caldera_card(r, m, &m->caldera->games[view[chosen->arg]], box, true,
+                     m->focus == chosen->id);
     }
 
     /* Barra superior. */
-    caldera_flame(g, 48, 22);
+    if (grid)
+        rect(g, (sl_gfx_rect){0, 0, 1280, 138}, (sl_gfx_color){12, 18, 28, 235});
+    caldera_logo(g, 48, 22);
     draw_text(r, "Caldera", 84, centered_y(r, "Caldera", 30, 16, 44, 200), 200, 44, 30, cal_fg);
     for (int i = 0; i < l->count; ++i) {
         const sl_control *c = &l->controls[i];
@@ -892,21 +1024,24 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
             rounded(g, (sl_gfx_rect){c->x, c->y, c->w, c->h}, c->h / 2, cal_fg);
         if (m->focus == c->id)
             rounded(g, (sl_gfx_rect){c->x - 3, c->y - 3, c->w + 6, c->h + 6}, c->h / 2 + 3,
-                    (sl_gfx_color){255, 122, 61, 120});
+                    (sl_gfx_color){26, 159, 255, 120});
         int tw = text_width(r, c->label, 24);
-        draw_text(r, c->label, c->x + (c->w - tw) / 2, centered_y(r, c->label, 24, c->y, c->h, c->w),
-                  c->w, c->h, 24, on ? cal_bg : cal_muted);
+        draw_text(r, c->label, c->x + (c->w - tw) / 2,
+                  centered_y(r, c->label, 24, c->y, c->h, c->w), c->w, c->h, 24,
+                  on ? cal_bg : cal_muted);
     }
     {
         const sl_host_registry *hr = &m->store.registry;
-        const sl_host *h = hr->selected >= 0 && hr->selected < hr->count ? &hr->hosts[hr->selected] : NULL;
+        const sl_host *h =
+            hr->selected >= 0 && hr->selected < hr->count ? &hr->hosts[hr->selected] : NULL;
         char clock[8] = "";
         time_t now = time(NULL);
         struct tm local;
         if (localtime_r(&now, &local))
             strftime(clock, sizeof(clock), "%H:%M", &local);
         int cw = text_width(r, clock, 24);
-        draw_text(r, clock, 1232 - cw, centered_y(r, clock, 24, 16, 44, 100), 100, 44, 24, cal_muted);
+        draw_text(r, clock, 1232 - cw, centered_y(r, clock, 24, 16, 44, 100), 100, 44, 24,
+                  cal_muted);
         const char *name = h && h->name[0] ? h->name : "PC";
         int nw = text_width(r, name, 24);
         int nx = 1232 - cw - 28 - nw;
@@ -916,18 +1051,36 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
         draw_text(r, name, nx, centered_y(r, name, 24, 16, 44, nw + 4), nw + 4, 44, 24, cal_muted);
     }
 
-    /* Juego elegido. */
-    if (sel) {
-        const char *tag = !sel->installed ? "En tu biblioteca"
-                          : m->caldera_tab == 0 && m->caldera_sel == 0 && sel->last_played
-                              ? "Seguir jugando"
-                              : "Instalado";
-        draw_text(r, tag, 64, 96, 700, 40, 24, cal_ember_soft);
-        int size = text_width(r, sel->name, 72) <= 800 ? 72 : 44;
-        draw_text(r, sel->name, 64, size == 72 ? 120 : 132, 820, size == 72 ? 90 : 110, size, cal_fg);
-        char meta[160];
+    /* Juego elegido: el texto entra deslizándose. */
+    float in = cal_ease((m->now - m->caldera_sel_at) / 300.f);
+    int slide = (int)(26.f * (1.f - in));
+    char meta[160] = "";
+    if (sel)
         caldera_meta(sel, meta, sizeof(meta));
-        draw_text(r, meta, 64, 238, 900, 40, 24, (sl_gfx_color){196, 206, 216, 255});
+    if (sel && grid) {
+        char line[200];
+        snprintf(line, sizeof(line), "Todos tus juegos · %d", n);
+        draw_text(r, line, 84, 82, 400, 40, 24, cal_blue_soft);
+        r->text_alpha = in;
+        int nw = text_width(r, sel->name, 26);
+        if (nw > 520)
+            nw = 520;
+        draw_text(r, sel->name, 1196 - nw - slide, 82, nw + 2, 40, 26, cal_fg);
+        r->text_alpha = 1.f;
+    } else if (sel) {
+        const char *tag = !sel->installed ? "En tu biblioteca"
+                          : m->caldera_sel == 0 && sel->last_played ? "Seguir jugando"
+                                                                    : "Instalado";
+        r->text_alpha = in;
+        draw_text(r, tag, 64 + slide, 96, 700, 40, 24, cal_blue_soft);
+        int size = text_width(r, sel->name, 72) <= 800 ? 72 : 44;
+        draw_text(r, sel->name, 64 + slide, size == 72 ? 120 : 132, 820, size == 72 ? 90 : 110,
+                  size, cal_fg);
+        draw_text(r, meta, 64 + slide, 238, 900, 40, 24, (sl_gfx_color){196, 206, 216, 255});
+        r->text_alpha = 1.f;
+        char title[64];
+        snprintf(title, sizeof(title), "Instalados · %d", n);
+        draw_text(r, title, 64, 362, 600, 40, 24, (sl_gfx_color){219, 227, 234, 255});
     }
     for (int i = 0; i < l->count; ++i) {
         const sl_control *c = &l->controls[i];
@@ -936,83 +1089,28 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
         if (m->focus == c->id)
             rounded(g, (sl_gfx_rect){c->x - 4, c->y - 4, c->w + 8, c->h + 8}, 14,
                     (sl_gfx_color){255, 255, 255, 200});
-        rounded(g, (sl_gfx_rect){c->x, c->y, c->w, c->h}, 10, cal_ember);
-        rounded(g, (sl_gfx_rect){c->x + 16, c->y + 15, 30, 30}, 15, cal_dark);
+        rounded(g, (sl_gfx_rect){c->x, c->y, c->w, c->h}, 10, cal_blue);
+        rounded(g, (sl_gfx_rect){c->x + 16, c->y + 15, 30, 30}, 15, cal_ink);
         draw_text(r, "A", c->x + 16 + (30 - text_width(r, "A", 24)) / 2,
-                  centered_y(r, "A", 24, c->y + 15, 30, 30), 30, 34, 24, cal_ember);
+                  centered_y(r, "A", 24, c->y + 15, 30, 30), 30, 34, 24, cal_blue);
         draw_text(r, c->label, c->x + 58, centered_y(r, c->label, 26, c->y, c->h, c->w - 64),
-                  c->w - 64, c->h, 26, cal_dark);
-    }
-
-    /* Fila de portadas. */
-    {
-        int view[SL_CALDERA_MAX];
-        int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
-        char title[64];
-        if (m->caldera_tab == 0)
-            snprintf(title, sizeof(title), "Instalados · %d", n);
-        else
-            snprintf(title, sizeof(title), "Todos tus juegos · %d", n);
-        draw_text(r, title, 64, 362, 600, 40, 24, (sl_gfx_color){219, 227, 234, 255});
-        /* Pedir de antemano las portadas vecinas. */
-        for (int k = m->caldera_sel - 2; k <= m->caldera_sel + 9; ++k)
-            if (k >= 0 && k < n)
-                caldera_art(r, m->caldera->games[view[k]].appid, SL_CALDERA_COVER, m->now, NULL);
-        if (n > m->caldera_sel + 1)
-            caldera_art(r, m->caldera->games[view[m->caldera_sel + 1]].appid, SL_CALDERA_HERO,
-                        m->now, NULL);
-    }
-    for (int i = 0; i < l->count; ++i) {
-        const sl_control *c = &l->controls[i];
-        if (c->action != SL_CALDERA_GAME)
-            continue;
-        int view[SL_CALDERA_MAX];
-        int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
-        if (c->arg < 0 || c->arg >= n)
-            continue;
-        const sl_caldera_game *game = &m->caldera->games[view[c->arg]];
-        bool on = c->arg == m->caldera_sel;
-        sl_gfx_rect box = {c->x, c->y, c->w, c->h};
-        if (on) {
-            for (int k = 14; k > 0; k -= 2)
-                rounded(g, (sl_gfx_rect){box.x - k, box.y - k + 6, box.w + 2 * k, box.h + 2 * k},
-                        10 + k, (sl_gfx_color){255, 122, 61, 7});
-            rounded(g, (sl_gfx_rect){box.x - 3, box.y - 3, box.w + 6, box.h + 6}, 12,
-                    m->focus == c->id ? cal_ember : (sl_gfx_color){255, 122, 61, 140});
-        }
-        uint64_t ready = 0;
-        sl_gfx_texture *cover = caldera_art(r, game->appid, SL_CALDERA_COVER, m->now, &ready);
-        /* Relleno mientras llega la portada: color estable por appid + nombre. */
-        uint32_t hsh = game->appid * 2654435761u;
-        rect(g, box, (sl_gfx_color){(Uint8)(40 + (hsh >> 24) % 60), (Uint8)(36 + (hsh >> 16) % 50),
-                                    (Uint8)(44 + (hsh >> 8) % 60), 255});
-        if (cover) {
-            sl_gfx_texture_alpha(cover, (Uint8)(255.f * fminf(1.f, (m->now - ready) / 200.f)));
-            sl_gfx_copy(g, cover, NULL, &box);
-        }
-        if (!cover || m->now - ready < 200)
-            draw_text(r, game->name, box.x + 10, box.y + box.h - 82, box.w - 20, 74, 24, cal_fg);
-        if (!game->installed) {
-            int cx = box.x + box.w - 24, cy = box.y + 24;
-            rounded(g, (sl_gfx_rect){cx - 15, cy - 15, 30, 30}, 15, (sl_gfx_color){0, 0, 0, 170});
-            sl_gfx_draw_color(g, 255, 255, 255, 255);
-            for (int k = -1; k <= 1; ++k) {
-                sl_gfx_line(g, cx + k, cy - 8, cx + k, cy + 4);
-                sl_gfx_line(g, cx - 6, cy - 1 + k, cx, cy + 5 + k);
-                sl_gfx_line(g, cx + 6, cy - 1 + k, cx, cy + 5 + k);
-            }
-            sl_gfx_line(g, cx - 7, cy + 9, cx + 7, cy + 9);
-            sl_gfx_line(g, cx - 7, cy + 10, cx + 7, cy + 10);
-        }
+                  c->w - 64, c->h, 26, cal_ink);
     }
 
     /* Pie con ayudas de botones. */
-    rect(g, (sl_gfx_rect){0, 668, 1280, 52}, (sl_gfx_color){8, 12, 17, 220});
+    rect(g, (sl_gfx_rect){0, 668, 1280, 52}, (sl_gfx_color){8, 13, 21, 235});
     rect(g, (sl_gfx_rect){0, 668, 1280, 1}, (sl_gfx_color){255, 255, 255, 22});
-    caldera_hint(r, "A", sel && !sel->installed ? "Instalar" : "Jugar", 400, 677, false);
+    if (grid && sel)
+        draw_text(r, meta, 48, centered_y(r, meta, 24, 668, 52, 500), 500, 44, 24, cal_muted);
+    caldera_hint(r, "A", sel && !sel->installed ? "Instalar" : "Jugar", grid ? 470 : 400, 677,
+                 false);
     for (int i = 0; i < l->count; ++i) {
         const sl_control *c = &l->controls[i];
-        const char *key = c->id == 30 ? "Y" : c->id == 63 ? "+" : c->id == 3 ? "X" : c->id == 5 ? "B" : NULL;
+        const char *key = c->id == 30   ? "Y"
+                          : c->id == 63 ? "+"
+                          : c->id == 3  ? "X"
+                          : c->id == 5  ? "B"
+                                        : NULL;
         if (key)
             caldera_hint(r, key, c->label, c->x, c->y + 5, m->focus == c->id);
     }
