@@ -989,6 +989,65 @@ static void caldera_card(sl_ui_renderer *r, const sl_ui_model *m, const sl_calde
     }
 }
 
+/* Pantalla de "Conectando" con estilo Caldera: arte del juego, portada y barra azul. */
+static void draw_caldera_connecting(sl_ui_renderer *r, const sl_ui_model *m) {
+    sl_gfx *g = r->renderer;
+    uint32_t appid = m->intent.game_id <= UINT32_MAX ? (uint32_t)m->intent.game_id : 0;
+    const sl_caldera_game *game = NULL;
+    for (int i = 0; m->caldera && appid && i < m->caldera->count; ++i)
+        if (m->caldera->games[i].appid == appid)
+            game = &m->caldera->games[i];
+    float in = cal_ease((m->now - m->entered_at) / 380.f);
+    rect(g, (sl_gfx_rect){0, 0, 1280, 720}, cal_bg);
+    uint64_t ready = 0;
+    sl_gfx_texture *hero = caldera_art(r, appid, SL_CALDERA_HERO, m->now, &ready);
+    if (hero) {
+        float zoom = 1.06f - .06f * in;
+        sl_gfx_frect box = {640.f - 640.f * zoom, 360.f - 360.f * zoom, 1280.f * zoom, 720.f * zoom};
+        sl_gfx_texture_alpha(hero, (Uint8)(150.f * in));
+        sl_gfx_copy_f(g, hero, NULL, &box);
+    }
+    /* Velo: más oscuro abajo y a la izquierda, donde va el texto. */
+    rect(g, (sl_gfx_rect){0, 0, 1280, 720}, (sl_gfx_color){12, 18, 28, 120});
+    for (int k = 0; k < 12; ++k)
+        rect(g, (sl_gfx_rect){0, 360 + k * 30, 1280, 30},
+             (sl_gfx_color){12, 18, 28, (Uint8)(14 * k)});
+    caldera_logo(g, 56, 40);
+    draw_text(r, "Caldera", 96, centered_y(r, "Caldera", 28, 38, 32, 200), 200, 40, 28, cal_fg);
+
+    int lift = (int)(24.f * (1.f - in));
+    int text_x = 120;
+    sl_gfx_texture *cover = caldera_art(r, appid, SL_CALDERA_COVER, m->now, NULL);
+    if (cover) {
+        sl_gfx_rect box = {120, 180 + lift, 220, 330};
+        caldera_soft(r, (sl_gfx_rect){box.x, box.y + 10, box.w, box.h}, 34,
+                     (sl_gfx_color){26, 159, 255, (Uint8)(110 * in)});
+        sl_gfx_texture_alpha(cover, (Uint8)(255.f * in));
+        sl_gfx_copy(g, cover, NULL, &box);
+        text_x = 400;
+    }
+    float alpha = r->text_alpha;
+    r->text_alpha = in;
+    const char *title = game ? game->name : appid ? "Juego" : "Big Picture";
+    const char *host = m->intent.host.name[0] ? m->intent.host.name : m->intent.text;
+    char where[128];
+    snprintf(where, sizeof(where), "en %s", host[0] ? host : "tu PC");
+    draw_text(r, m->page == SL_STOPPING ? (m->ending_game ? "CERRANDO" : "DESCONECTANDO") : "ABRIENDO",
+              text_x, 262 + lift, 700, 30, 22, cal_blue_soft);
+    draw_text(r, title, text_x, 294 + lift, 1200 - text_x, 120, 48, cal_fg);
+    draw_text(r, where, text_x, 366 + lift, 700, 36, 26, cal_muted);
+    /* Barra indeterminada azul. */
+    int bar_w = 360, bar_y = 430 + lift;
+    rounded(g, (sl_gfx_rect){text_x, bar_y, bar_w, 4}, 2, (sl_gfx_color){40, 56, 80, 255});
+    float phase = ((m->now - m->entered_at) % 1400) / 1400.f;
+    float t = cal_ease(phase < .5f ? phase * 2 : 2 - phase * 2);
+    rounded(g, (sl_gfx_rect){text_x + (int)((bar_w - 90) * t), bar_y, 90, 4}, 2, cal_blue);
+    r->text_alpha = alpha;
+    if (m->page == SL_CONNECTING)
+        caldera_hint(r, "B", "Cancelar", 64, 660, false);
+    else if (m->ending_game)
+        caldera_hint(r, "B", "Dejar de esperar", 64, 660, false);
+}
 static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
     sl_gfx *g = r->renderer;
     const sl_layout *l = &m->layout;
@@ -1169,6 +1228,11 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
     sl_gfx_rect previous_viewport;
     sl_gfx_get_viewport(r->renderer, &previous_viewport);
     bool layer = false;
+    if (r->caldera && m->caldera && !l->dialog &&
+        (m->page == SL_CONNECTING || m->page == SL_STOPPING)) {
+        draw_caldera_connecting(r, m);
+        return;
+    }
     if (!l->fullscreen && !l->dialog && sl_ui_caldera(m)) {
         (void)previous_target;
         (void)layer;
