@@ -13,7 +13,14 @@ typedef struct sl_caldera_game {
     char name[88];
 } sl_caldera_game;
 
+/* Ajustes de transmisión que manda la PC (app de escritorio). rev 0 = no tocar nada. */
+typedef struct sl_caldera_settings {
+    uint32_t rev, quality, bitrate_kbps, resolution;
+    bool fec;
+} sl_caldera_settings;
+
 typedef struct sl_caldera_library {
+    sl_caldera_settings settings;
     uint64_t revision; /* Sube con cada lista nueva; 0 = nunca llegó. */
     uint64_t host_id;  /* PC a la que pertenece la lista. */
     int count;
@@ -30,4 +37,5 @@ typedef enum sl_caldera_request {
 } sl_caldera_request;
 
 /* Parsea el TSV de /api/library. Devuelve el número de juegos leídos. */
+bool sl_caldera_parse_settings(const char *text, size_t size, sl_caldera_settings *out);
 int sl_caldera_parse(const char *tsv, size_t size, sl_caldera_game *out, int capacity);

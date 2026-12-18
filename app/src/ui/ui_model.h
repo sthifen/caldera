@@ -238,6 +238,7 @@ typedef struct sl_ui_model {
     uint64_t caldera_notice_at;
     /* Despertar la PC y luego jugar: appid pendiente (UINT32_MAX = Big Picture). */
     bool caldera_waking, caldera_was_online;
+    uint32_t caldera_settings_rev; /* Último ajuste de la PC ya aplicado. */
     uint32_t caldera_wake_appid;
     uint64_t caldera_wake_at, caldera_wake_sent_at, caldera_online_at;
     char caldera_notice[96];

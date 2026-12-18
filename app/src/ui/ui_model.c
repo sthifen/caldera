@@ -109,6 +109,7 @@ const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *m) {
 static void start(sl_ui_model *m, int game, bool test_only);
 static void start_id(sl_ui_model *m, int game, uint64_t game_id, bool test_only);
 static void caldera_play(sl_ui_model *m);
+static void emit(sl_ui_model *m, sl_command_type type);
 bool sl_ui_caldera_online(const sl_ui_model *m) {
     int i = m->store.registry.selected;
     return i >= 0 && i < m->store.registry.count &&
@@ -298,6 +299,34 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
         m->caldera_pos += ((float)m->caldera_sel - m->caldera_pos) * k;
         if (fabsf((float)m->caldera_sel - m->caldera_pos) < .002f)
             m->caldera_pos = (float)m->caldera_sel;
+    }
+    if (m->caldera && m->caldera->settings.rev &&
+        m->caldera->settings.rev != m->caldera_settings_rev && !m->streaming &&
+        m->page == SL_HOME && m->command.type == SL_CMD_NONE) {
+        /* Ajustes de transmisión elegidos en la app de escritorio. */
+        const sl_caldera_settings *v = &m->caldera->settings;
+        m->caldera_settings_rev = v->rev;
+        bool changed = false;
+        if (v->quality <= 2 && v->quality != m->store.quality) {
+            m->store.quality = v->quality;
+            changed = true;
+        }
+        if (sl_bitrate_valid(v->bitrate_kbps) && v->bitrate_kbps != m->store.bitrate_kbps) {
+            m->store.bitrate_kbps = v->bitrate_kbps;
+            changed = true;
+        }
+        if (v->fec != m->store.unreliable_fec) {
+            m->store.unreliable_fec = v->fec;
+            changed = true;
+        }
+        if (sl_resolution_valid(v->resolution) && (sl_resolution)v->resolution != m->resolution) {
+            m->resolution = (sl_resolution)v->resolution;
+            changed = true;
+        }
+        if (changed) {
+            emit(m, SL_CMD_SAVE);
+            caldera_notice(m, "Ajustes de la PC aplicados");
+        }
     }
     if (m->caldera) {
         bool online = sl_ui_caldera_online(m);

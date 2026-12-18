@@ -9,6 +9,8 @@ Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
   POST /api/install/<appid>    pide a Steam que instale el juego en la PC
   POST /api/suspend            suspende la PC
   POST /api/fps                prende/apaga el contador de FPS (MangoHud en el juego)
+  POST /api/reload             vuelve a leer ajustes.json (contador de FPS)
+  GET  /api/settings           ajustes de transmisión para la Switch (rev=0: no sincronizar)
   POST /api/stop               cierra los juegos abiertos
 
 Además vigila el log de Remote Play: si la Switch se desconecta y no vuelve en
@@ -34,6 +36,34 @@ from PIL import Image
 
 PORT = int(os.environ.get("CALDERA_PORT", "8796"))
 GRACIA = int(os.environ.get("CALDERA_GRACIA", "45"))
+
+# --- Ajustes (los escribe la app de escritorio; todos son opcionales) -----------
+AJUSTES = Path.home() / ".config/caldera/ajustes.json"
+DEFECTO = {
+    "sincronizar": True, "rev": 1, "perfil": "auto",
+    "calidad": 0, "bitrate": -1, "fec": True, "resolucion": 0,
+    "cerrar_al_salir": True, "gracia": GRACIA,
+    "pantalla": {"ancho": 1280, "alto": 720, "hz": 60, "gpu": "nvidia"},
+    "fps": {"fps": True, "frametime": False, "gpu": True, "cpu": True, "temp": False,
+            "ram": False, "posicion": "top-left", "tamano": 22},
+    "auto_enviar": True,
+}
+
+
+def ajustes():
+    cfg = json.loads(json.dumps(DEFECTO))
+    try:
+        leido = json.loads(AJUSTES.read_text())
+        for k, v in leido.items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        say("ajustes.json dañado, uso los de fábrica:", e)
+    return cfg
 STEAM = os.path.expanduser("~/.local/share/Steam")
 LOG = os.path.join(STEAM, "logs/streaming_log.txt")
 CACHE = os.path.expanduser("~/.cache/caldera")
@@ -182,6 +212,11 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 data = art(int(m.group(1)), m.group(2))
                 return self._send(200, data, "image/jpeg") if data else self._send(404)
+            if self.path == "/api/settings":
+                return self._send(200, self.settings_text().encode())
+            if self.path == "/api/status":
+                body = f"fps={1 if fps_on() else 0}\nport={PORT}\n"
+                return self._send(200, body.encode())
             if self.path == "/api/info":
                 info = net_info()
                 body = "".join(f"{k}={v}\n" for k, v in info.items())
@@ -193,6 +228,14 @@ class Handler(BaseHTTPRequestHandler):
             say("error GET", self.path, e)
             self._send(503, str(e).encode())
 
+    def settings_text(self):
+        c = ajustes()
+        if not c.get("sincronizar", True):
+            return "rev=0\n"
+        return (f"rev={int(c.get('rev', 1))}\nquality={int(c['calidad'])}\n"
+                f"bitrate={int(c['bitrate'])}\nfec={1 if c['fec'] else 0}\n"
+                f"resolution={int(c['resolucion'])}\n")
+
     def do_POST(self):
         try:
             m = re.fullmatch(r"/api/install/(\d+)", self.path)
@@ -201,6 +244,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, b"ok\n")
             if self.path == "/api/stop":
                 return self._send(200, f"{stop_games()}\n".encode())
+            if self.path == "/api/reload":
+                write_fps(fps_on())
+                return self._send(200, b"ok\n")
             if self.path == "/api/fps":
                 on = toggle_fps()
                 say("contador FPS", "on" if on else "off")
@@ -220,22 +266,39 @@ class Handler(BaseHTTPRequestHandler):
 # modo-switch lanza Steam con MANGOHUD=1 y este archivo; MangoHud lo vigila con
 # inotify y aplica los cambios en vivo, dibujando dentro del juego (sale en el stream).
 FPS_CONF = Path.home() / ".config/MangoHud/caldera.conf"
-FPS_BASE = """fps
-frametime=0
-gpu_stats
-cpu_stats
-horizontal
-hud_compact
-position=top-left
-font_size=22
-background_alpha=0.35
-"""
+POSICIONES = {"top-left", "top-right", "bottom-left", "bottom-right", "top-center"}
+
+
+def fps_text(on):
+    f = ajustes()["fps"]
+    lines = ["fps" if f.get("fps", True) else "fps=0",
+             "frametime=1" if f.get("frametime") else "frametime=0",
+             "gpu_stats" if f.get("gpu") else "gpu_stats=0",
+             "cpu_stats" if f.get("cpu") else "cpu_stats=0"]
+    if f.get("temp"):
+        lines += ["gpu_temp", "cpu_temp"]
+    if f.get("ram"):
+        lines += ["ram", "vram"]
+    pos = f.get("posicion", "top-left")
+    lines += ["horizontal", "hud_compact", f"position={pos if pos in POSICIONES else 'top-left'}",
+              f"font_size={max(12, min(48, int(f.get('tamano', 22))))}", "background_alpha=0.35"]
+    if not on:
+        lines.append("no_display")
+    return "\n".join(lines) + "\n"
+
+
+def fps_on():
+    return FPS_CONF.exists() and "no_display" not in FPS_CONF.read_text()
+
+
+def write_fps(on):
+    FPS_CONF.parent.mkdir(parents=True, exist_ok=True)
+    FPS_CONF.write_text(fps_text(on))
 
 
 def toggle_fps():
-    FPS_CONF.parent.mkdir(parents=True, exist_ok=True)
-    on = FPS_CONF.exists() and "no_display" in FPS_CONF.read_text()
-    FPS_CONF.write_text(FPS_BASE + ("" if on else "no_display\n"))
+    on = not fps_on()
+    write_fps(on)
     return on
 
 
@@ -265,7 +328,12 @@ def vigia():
             timer = None
             say("la Switch volvió, no cierro nada")
         elif fin in line:
-            say(f"la Switch se desconectó; cierro el juego en {GRACIA}s si no vuelve")
+            cfg = ajustes()
+            if not cfg.get("cerrar_al_salir", True):
+                say("la Switch se desconectó (cerrar al salir está apagado)")
+                continue
+            gracia = max(5, int(cfg.get("gracia", GRACIA)))
+            say(f"la Switch se desconectó; cierro el juego en {gracia}s si no vuelve")
             if timer:
                 timer.cancel()
 
@@ -275,7 +343,7 @@ def vigia():
                         say("no había juegos abiertos")
                 except Exception as e:
                     say("no pude cerrar:", e)
-            timer = threading.Timer(GRACIA, cerrar)
+            timer = threading.Timer(gracia, cerrar)
             timer.start()
 
 

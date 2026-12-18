@@ -193,6 +193,12 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
     if (fresh) {
         fresh->count = sl_caldera_parse((const char *)data, size, fresh->games, SL_CALDERA_MAX);
         fresh->host_id = host_id;
+        memset(&fresh->settings, 0, sizeof(fresh->settings));
+        unsigned char *text = NULL;
+        size_t text_size = 0;
+        if (request(c, address, "/api/settings", false, 1024, &text, &text_size))
+            sl_caldera_parse_settings((const char *)text, text_size, &fresh->settings);
+        free(text);
         if (fresh->count) {
             char path[600];
             data_path(host_id, "tsv", path, sizeof(path));
@@ -201,6 +207,7 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
         pthread_mutex_lock(&c->lock);
         bool same = c->host_generation == generation;
         bool changed = c->library->host_id != host_id || c->library->count != fresh->count ||
+                       memcmp(&c->library->settings, &fresh->settings, sizeof(fresh->settings)) ||
                        memcmp(c->library->games, fresh->games,
                               sizeof(fresh->games[0]) * (size_t)fresh->count);
         if (same && changed && fresh->count) {
@@ -241,6 +248,7 @@ static void *worker(void *ctx) {
             if (cached) {
                 cached->count = sl_caldera_parse((const char *)data, size, cached->games, SL_CALDERA_MAX);
                 cached->host_id = host_id;
+                memset(&cached->settings, 0, sizeof(cached->settings));
             }
             free(data);
             char mac[18] = "", brd[16] = "";
