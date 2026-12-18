@@ -22,6 +22,7 @@ typedef struct sl_caldera_settings {
 /* Ajustes de la PC para la pantalla de Ajustes de Caldera (/api/config). */
 typedef struct sl_caldera_config {
     bool valid, close, fps;
+    bool preparing; /* La PC está abriendo Steam en Modo Switch: esperar. */
     int wowlan; /* -1 no aplica (sin WiFi), 0 apagado, 1 activado */
     uint32_t grace, width, height, hz;
 } sl_caldera_config;
@@ -43,7 +44,8 @@ typedef enum sl_caldera_request {
     SL_CALDERA_REQ_WAKE,
     SL_CALDERA_REQ_FPS,
     SL_CALDERA_REQ_CONFIG,  /* POST /api/config?<arg> */
-    SL_CALDERA_REQ_RESTART  /* reinicia el Modo Switch en la PC */
+    SL_CALDERA_REQ_RESTART, /* reinicia el Modo Switch en la PC */
+    SL_CALDERA_REQ_GO       /* POST /api/ir/<arg>: pantalla de Big Picture */
 } sl_caldera_request;
 
 /* Parsea el TSV de /api/library. Devuelve el número de juegos leídos. */

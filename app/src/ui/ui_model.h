@@ -100,7 +100,9 @@ typedef enum sl_action {
     SL_CALDERA_GAME,
     SL_CALDERA_PLAY,
     SL_CALDERA_TAB,
-    SL_CALDERA_SUSPEND
+    SL_CALDERA_SUSPEND,
+    SL_CALDERA_FPS, /* Menú durante el juego. */
+    SL_CALDERA_GO
 } sl_action;
 typedef enum sl_command_type {
     SL_CMD_NONE,
@@ -294,6 +296,7 @@ bool sl_ui_caldera(const sl_ui_model *);
 int sl_ui_caldera_view(const sl_ui_model *, int *out, int capacity);
 const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *);
 bool sl_ui_caldera_online(const sl_ui_model *);
+bool sl_ui_caldera_preparing(const sl_ui_model *);
 /* Ajustes de Caldera: filas visibles y su texto. */
 typedef enum sl_caldera_cfg_row {
     SL_CFG_PERFIL,

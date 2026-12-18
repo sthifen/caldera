@@ -283,23 +283,14 @@ void sl_input_event_handle(sl_input_router *r, const sl_input_event *e, uint64_t
                 flush(r);
             r->pending[r->pending_count++] = *e;
             if ((r->held & MENU_KEYS) == MENU_KEYS && now - r->first_at <= 220 && !r->combo) {
-                r->combo = true;
-                r->combo_at = now;
+                /* Caldera: − + abre el menú enseguida (no llega al juego). El contador
+                 * de FPS y las pantallas de Steam están adentro. */
+                sl_ui_action(r->ui, SL_OPEN_MENU, 0);
+                sl_input_sync(r);
+                return;
             }
-            if (!e->value) {
-                if (r->combo && now - r->combo_at < 800) {
-                    /* − + cortos no llegan al juego. */
-                    r->pending_count = 0;
-                    r->first_at = r->combo_at = 0;
-                    r->combo = false;
-                    r->release |= r->held & MENU_KEYS;
-                    /* − + cortos: contador de FPS en la PC (el overlay de Steam
-                     * sale negro en la pantalla virtual de gamescope). */
-                    r->ui->caldera_request = SL_CALDERA_REQ_FPS;
-                    r->ui->caldera_request_appid = 0;
-                } else
-                    flush(r);
-            }
+            if (!e->value)
+                flush(r);
             return;
         }
     }

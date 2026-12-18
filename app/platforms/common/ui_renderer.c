@@ -1270,7 +1270,8 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
                   cal_muted);
         char name[96];
         snprintf(name, sizeof(name), "%s%s", h && h->name[0] ? h->name : "PC",
-                 h && !sl_host_online(h, m->now) ? (m->caldera_waking ? " · despertando" : " · dormida") : "");
+                 h && !sl_host_online(h, m->now) ? (m->caldera_waking ? " · despertando" : " · dormida")
+                 : sl_ui_caldera_preparing(m) ? " · abriendo Steam" : "");
         int nw = text_width(r, name, 24);
         int nx = 1232 - cw - 28 - nw;
         bool online = h && sl_host_online(h, m->now);
@@ -1402,7 +1403,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
             rect(r->renderer, box, panel);
             rect(r->renderer, (sl_gfx_rect){box.x, 0, 1, 720}, (sl_gfx_color){60, 90, 130, 150});
             rect(r->renderer, (sl_gfx_rect){784, 139, 456, 1}, (sl_gfx_color){40, 56, 80, 255});
-            draw_text(r, sl_tr(SL_T_BRAND), 784, 29, 440, 42, 24, muted);
+            draw_text(r, m->caldera ? "Caldera" : sl_tr(SL_T_BRAND), 784, 29, 440, 42, 24, muted);
         } else {
             for (int i = 20; i > 0; i -= 2)
                 rounded(r->renderer,
@@ -1720,7 +1721,7 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
         uint64_t elapsed = m->now - m->stream_started_at;
         if (elapsed < 4200) {
             Uint8 alpha = elapsed < 2800 ? 255 : (Uint8)((4200 - elapsed) * 255 / 1400);
-            const char *before = "FPS", *after = "· mantener: menú";
+            const char *before = "Menú:", *after = "a la vez";
             int before_w = text_width(r, before, 26), after_w = text_width(r, after, 26);
             int total = before_w + after_w + 96 + 32 + 48;
             int left = (1280 - total) / 2;

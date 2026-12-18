@@ -115,6 +115,10 @@ bool sl_ui_caldera_online(const sl_ui_model *m) {
     return i >= 0 && i < m->store.registry.count &&
            sl_host_online(&m->store.registry.hosts[i], m->now);
 }
+/* La PC está encendida pero abriendo Steam en Modo Switch. */
+bool sl_ui_caldera_preparing(const sl_ui_model *m) {
+    return m->caldera && m->caldera->config.valid && m->caldera->config.preparing;
+}
 static void caldera_notice(sl_ui_model *m, const char *text) {
     snprintf(m->caldera_notice, sizeof(m->caldera_notice), "%s", text);
     m->caldera_notice_at = m->now;
@@ -337,7 +341,12 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
         m->caldera_was_online = online;
         if (m->caldera_waking && m->page == SL_HOME) {
             /* Steam tarda unos segundos en estar listo después de despertar. */
-            if (online && now - m->caldera_online_at > 4000) {
+            if (sl_ui_caldera_preparing(m)) {
+                m->caldera_wake_at = m->caldera_online_at = now; /* Esperar a Steam. */
+                if (now - m->caldera_notice_at > 2500 ||
+                    strcmp(m->caldera_notice, "Abriendo Steam en la PC…"))
+                    caldera_notice(m, "Abriendo Steam en la PC…");
+            } else if (online && now - m->caldera_online_at > 4000) {
                 uint32_t appid = m->caldera_wake_appid;
                 m->caldera_waking = false;
                 m->caldera_notice[0] = 0;
@@ -429,7 +438,7 @@ static void caldera_play(sl_ui_model *m) {
     const sl_caldera_game *g = sl_ui_caldera_selected(m);
     if (!g)
         return;
-    if (!sl_ui_caldera_online(m)) {
+    if (!sl_ui_caldera_online(m) || sl_ui_caldera_preparing(m)) {
         caldera_wake(m, g->appid);
         return;
     }
@@ -905,6 +914,22 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
         if (sl_ui_caldera(m))
             caldera_play(m);
         break;
+    case SL_CALDERA_FPS:
+        if (m->streaming && m->page == SL_MENU) {
+            m->caldera_request = SL_CALDERA_REQ_FPS; /* El menú muestra el estado nuevo. */
+            m->caldera_request_appid = 0;
+        }
+        break;
+    case SL_CALDERA_GO: {
+        static const char *const where[] = {"inicio", "descargas", "ajustes"};
+        if (m->streaming && m->page == SL_MENU && arg >= 0 && arg < 3) {
+            m->caldera_request = SL_CALDERA_REQ_GO;
+            m->caldera_request_appid = 0;
+            snprintf(m->caldera_request_arg, sizeof(m->caldera_request_arg), "%s", where[arg]);
+            back(m);
+        }
+        break;
+    }
     case SL_CALDERA_SUSPEND:
         if (!sl_ui_caldera(m))
             break;
@@ -941,7 +966,7 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
         m->focus = m->adding_host ? m->add_focus : selected(m)->focus;
         break;
     case SL_START:
-        if (sl_ui_caldera(m) && !sl_ui_caldera_online(m))
+        if (sl_ui_caldera(m) && (!sl_ui_caldera_online(m) || sl_ui_caldera_preparing(m)))
             caldera_wake(m, UINT32_MAX);
         else if (m->page == SL_HOME)
             start(m, -1, false);

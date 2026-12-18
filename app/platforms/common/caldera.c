@@ -17,6 +17,8 @@
 #define LIST_LIMIT   (256 * 1024)
 #define ART_LIMIT    (512 * 1024)
 #define REFRESH_MS   20000
+#define PREPARING_MS 2000 /* Steam abriéndose en la PC: mirar seguido. */
+#define RETRY_MS     4000 /* Aún sin respuesta completa del ayudante. */
 #define RETRY_ART_MS 15000
 
 enum art_state { ART_EMPTY, ART_QUEUED, ART_LOADING, ART_READY, ART_FAILED };
@@ -184,12 +186,14 @@ static void send_magic(const char *mac_text, const char *broadcast, const char *
     close(s);
 }
 
-static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id,
+/* Devuelve cuánto esperar hasta la próxima consulta. */
+static uint64_t refresh_library(sl_caldera *c, const char *address, uint64_t host_id,
                             uint64_t generation) {
+    uint64_t wait = REFRESH_MS;
     unsigned char *data = NULL;
     size_t size = 0;
     if (!request(c, address, "/api/library", false, LIST_LIMIT, &data, &size))
-        return;
+        return RETRY_MS;
     sl_caldera_library *fresh = malloc(sizeof(*fresh));
     if (fresh) {
         fresh->count = sl_caldera_parse((const char *)data, size, fresh->games, SL_CALDERA_MAX);
@@ -205,6 +209,8 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
         if (request(c, address, "/api/config", false, 1024, &text, &text_size))
             sl_caldera_parse_config((const char *)text, text_size, &fresh->config);
         free(text);
+        if (fresh->config.preparing)
+            wait = PREPARING_MS;
         if (fresh->count) {
             char path[600];
             data_path(host_id, "tsv", path, sizeof(path));
@@ -227,6 +233,7 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
         free(fresh);
     }
     free(data);
+    return wait;
 }
 
 static void *worker(void *ctx) {
@@ -304,6 +311,8 @@ static void *worker(void *ctx) {
                 snprintf(path, sizeof(path), "/api/fps");
             else if (req == SL_CALDERA_REQ_CONFIG)
                 snprintf(path, sizeof(path), "/api/config?%s", arg);
+            else if (req == SL_CALDERA_REQ_GO)
+                snprintf(path, sizeof(path), "/api/ir/%s", arg);
             else if (req == SL_CALDERA_REQ_RESTART)
                 snprintf(path, sizeof(path), "/api/modo-switch");
             else
@@ -334,7 +343,7 @@ static void *worker(void *ctx) {
         if (now >= c->next_refresh) {
             c->next_refresh = now + REFRESH_MS;
             pthread_mutex_unlock(&c->lock);
-            refresh_library(c, address, host_id, generation);
+            uint64_t next_wait = refresh_library(c, address, host_id, generation);
             bool need_info = c->info_generation != generation;
             if (need_info) {
                 unsigned char *info = NULL;
@@ -358,6 +367,8 @@ static void *worker(void *ctx) {
                 free(info);
             }
             pthread_mutex_lock(&c->lock);
+            if (c->host_generation == generation && c->next_refresh)
+                c->next_refresh = sl_system_now() + next_wait;
             continue;
         }
         /* 3) Arte: el pedido más reciente primero (lo que está en pantalla). */

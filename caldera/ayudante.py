@@ -16,8 +16,12 @@ Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
   POST /api/modo-switch        reinicia el Modo Switch (aplica la pantalla virtual)
   POST /api/stop               cierra los juegos abiertos
 
-Además vigila el log de Remote Play: si la Switch se desconecta y no vuelve en
+  POST /api/ir/<destino>       lleva Big Picture a inicio, biblioteca, descargas o ajustes
+
+Además vigila la sesión de Remote Play: si la Switch se desconecta y no vuelve en
 CALDERA_GRACIA segundos (45 por defecto), cierra el juego que quedó abierto.
+Al abrir Caldera en la Switch arranca solo el Modo Switch (si "auto_modo_switch"), y
+monta los discos que tienen bibliotecas de Steam (Fedora no monta solo los ext4).
 
 Habla con Steam por su depurador CEF local (127.0.0.1:8080, SharedJSContext).
 """
@@ -50,6 +54,9 @@ DEFECTO = {
     "fps": {"fps": True, "frametime": False, "gpu": True, "cpu": True, "temp": False,
             "ram": False, "posicion": "top-left", "tamano": 22},
     "auto_enviar": True,
+    "auto_modo_switch": True,
+    "montar_discos": True,
+    "saltar_shaders": True,
 }
 
 
@@ -68,7 +75,8 @@ def ajustes():
         say("ajustes.json dañado, uso los de fábrica:", e)
     return cfg
 STEAM = os.path.expanduser("~/.local/share/Steam")
-LOG = os.path.join(STEAM, "logs/streaming_log.txt")
+LOG = os.path.join(STEAM, "logs/console_log.txt")
+LISTA = os.path.expanduser("~/.cache/caldera/biblioteca.json")
 CACHE = os.path.expanduser("~/.cache/caldera")
 CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
 SIZES = {"cover": ("library_600x900.jpg", (240, 360)), "hero": ("library_hero.jpg", (640, 360))}
@@ -108,14 +116,225 @@ _lib = {"at": 0.0, "rows": []}
 _lib_lock = threading.Lock()
 
 
+def leer_biblioteca():
+    rows = json.loads(steam_js(LIBRARY_JS))
+    # Instalados primero, por última vez jugado; después el resto por nombre.
+    rows.sort(key=lambda r: (-r[1], -r[2], r[4].lower()))
+    return rows
+
+
 def library():
     with _lib_lock:
         if time.time() - _lib["at"] > 10:
-            rows = json.loads(steam_js(LIBRARY_JS))
-            # Instalados primero, por última vez jugado; después el resto por nombre.
-            rows.sort(key=lambda r: (-r[1], -r[2], r[4].lower()))
-            _lib["rows"], _lib["at"] = rows, time.time()
+            try:
+                rows = [] if preparando() else leer_biblioteca()
+            except Exception:
+                rows = []
+            if rows:
+                _lib["rows"], _lib["at"] = rows, time.time()
+                os.makedirs(CACHE, exist_ok=True)
+                with open(LISTA + ".tmp", "w") as f:
+                    json.dump(rows, f)
+                os.replace(LISTA + ".tmp", LISTA)
+            elif not _lib["rows"] and os.path.exists(LISTA):
+                # Steam está arrancando: la última lista conocida.
+                _lib["rows"] = json.load(open(LISTA))
+        if not _lib["rows"]:
+            raise RuntimeError("Steam todavía no está listo")
         return _lib["rows"]
+
+
+# --- Modo Switch automático ------------------------------------------------------
+# Sin Modo Switch, Steam corre en el escritorio: el juego sale también en el monitor y
+# los menús de Big Picture no se transmiten bien. Al abrir Caldera se arranca solo.
+TOPE_PREPARAR = 240
+_prep = {"desde": 0.0}
+_prep_lock = threading.Lock()
+
+
+def preparando():
+    return bool(_prep["desde"])
+
+
+def modo_switch_activo():
+    r = subprocess.run(["systemctl", "--user", "is-active", "modo-switch.service"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() in ("active", "activating")
+
+
+def steam_abierto():
+    return subprocess.run(["pgrep", "-f", "steamrt64/steam"], capture_output=True).returncode == 0
+
+
+def preparar(motivo):
+    """Arranca (o reinicia) el Modo Switch y espera a que Steam responda."""
+    with _prep_lock:
+        if _prep["desde"]:
+            return
+        _prep["desde"] = time.time()
+    say("preparando el Modo Switch:", motivo)
+
+    def tarea():
+        listo = False
+        try:
+            montar_discos()
+            reiniciar_modo_switch()
+            time.sleep(5)  # que el Steam anterior alcance a cerrar
+            while time.time() - _prep["desde"] < TOPE_PREPARAR and modo_switch_activo():
+                try:
+                    if steam_en_gamescope() and leer_biblioteca():
+                        time.sleep(3)  # que termine de entrar y acepte Remote Play
+                        listo = steam_en_gamescope() and bool(leer_biblioteca())
+                        if listo:
+                            break
+                except Exception:
+                    pass
+                time.sleep(1.5)
+        except Exception as e:
+            say("no pude preparar el Modo Switch:", e)
+        finally:
+            if listo:
+                saltar_shaders()
+            say("Modo Switch listo" if listo else "el Modo Switch no terminó de arrancar")
+            _lib["at"] = 0.0
+            _prep["fallo"] = 0.0 if listo else time.time()
+            _prep["desde"] = 0.0
+    threading.Thread(target=tarea, daemon=True).start()
+
+
+# Antes de abrir un juego Steam puede quedarse bajando o compilando shaders (varios GB).
+# Desde la Switch eso parece un cuelgue: a los 6 s se pulsa "Omitir" solo. La descarga
+# de shaders sigue luego en segundo plano; una actualización del juego no se toca.
+SALTAR_JS = """(() => {
+  if (window.__caldera_shaders) return 'ya';
+  const antes = {}, tarea = {};
+  window.__caldera_shaders = SteamClient.Apps.RegisterForGameActionTaskChange((id, app, accion, t) => {
+    const shaders = t === 'ProcessingShaderCache' ||
+      (t === 'DownloadingDepots' && (antes[id] === 'CheckShaderDepotManifest' || antes[id] === 'shaders'));
+    tarea[id] = t;
+    if (accion !== 'LaunchApp') return;
+    const primera = shaders && antes[id] !== 'shaders';
+    antes[id] = shaders ? 'shaders' : t;
+    if (primera) setTimeout(() => {
+      if (tarea[id] === 'ProcessingShaderCache' || tarea[id] === 'DownloadingDepots')
+        SteamClient.Apps.ContinueGameAction(id, 'SkipShaders');
+    }, 6000);
+  });
+  return 'puesto';
+})()"""
+
+
+def saltar_shaders():
+    if not ajustes().get("saltar_shaders", True):
+        return
+    try:
+        if steam_js(SALTAR_JS) == "puesto":
+            say("los juegos no esperarán por los shaders")
+    except Exception as e:
+        say("no pude poner el salto de shaders:", e)
+
+
+def steam_en_gamescope():
+    """True si el Steam abierto es hijo del Modo Switch (no el del escritorio)."""
+    r = subprocess.run(["systemctl", "--user", "show", "-p", "ControlGroup", "--value",
+                        "modo-switch.service"], capture_output=True, text=True).stdout.strip()
+    if not r:
+        return False
+    for procs in Path("/sys/fs/cgroup" + r).rglob("cgroup.procs"):
+        for pid in procs.read_text().split():
+            try:
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+                if cmd.split(b"\0")[0].endswith(b"steamrt64/steam") and b"-gamepadui" in cmd:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def asegurar_modo_switch():
+    """Lo llama la Switch al abrir Caldera. No toca nada si hay un juego abierto o un stream."""
+    if preparando():
+        return
+    if modo_switch_activo():
+        saltar_shaders()
+        return
+    if not ajustes().get("auto_modo_switch", True):
+        return
+    if _sesion["activa"] or time.time() - _prep.get("fallo", 0.0) < 120:
+        return
+    if steam_abierto():
+        try:
+            if running_apps():
+                return  # alguien está jugando en la PC
+        except Exception:
+            pass
+    preparar("la Switch abrió Caldera")
+
+
+# --- Discos con bibliotecas de Steam ---------------------------------------------
+
+def discos_de_steam():
+    """Dispositivos de las bibliotecas que viven en /run/media/<usuario>/<nombre>."""
+    try:
+        texto = open(os.path.join(STEAM, "steamapps/libraryfolders.vdf")).read()
+    except OSError:
+        return {}
+    base = f"/run/media/{os.environ.get('USER') or Path.home().name}/"
+    discos = {}
+    for ruta in re.findall(r'"path"\s+"([^"]+)"', texto):
+        if not ruta.startswith(base):
+            continue
+        nombre = ruta[len(base):].split("/")[0]
+        etiqueta = nombre.replace(" ", "\\x20")
+        for dev in (f"/dev/disk/by-uuid/{nombre}", f"/dev/disk/by-label/{etiqueta}"):
+            if os.path.exists(dev):
+                discos[dev] = base + nombre
+                break
+    return discos
+
+
+def montar_discos(solo=None):
+    if not ajustes().get("montar_discos", True):
+        return False
+    montado = False
+    for dev, punto in discos_de_steam().items():
+        if (solo is not None and dev not in solo) or os.path.ismount(punto):
+            continue
+        r = subprocess.run(["udisksctl", "mount", "--no-user-interaction", "-b", dev],
+                           capture_output=True, text=True)
+        say("disco de Steam:", (r.stdout or r.stderr).strip())
+        montado |= r.returncode == 0
+    if montado and steam_abierto():
+        try:  # Steam ve la biblioteca sin reiniciarlo.
+            steam_js("SteamClient.InstallFolder.RefreshFolders()")
+            _lib["at"] = 0.0
+        except Exception:
+            pass
+    return montado
+
+
+def vigia_discos():
+    """Monta cada disco cuando aparece; si el usuario lo desmonta, no insiste."""
+    vistos = set()
+    while True:
+        try:
+            ahora = set(discos_de_steam())
+            if ahora - vistos:
+                montar_discos(ahora - vistos)
+            vistos = ahora
+        except Exception as e:
+            say("discos:", e)
+        time.sleep(5)
+
+
+# --- Big Picture ------------------------------------------------------------------
+DESTINOS = {"inicio": "/library/home", "biblioteca": "/library", "descargas": "/downloads",
+            "ajustes": "/settings"}
+
+
+def ir_a(destino):
+    steam_js("(()=>{SteamUIStore.CloseSideMenus&&SteamUIStore.CloseSideMenus();"
+             f"SteamUIStore.Navigate({json.dumps(DESTINOS[destino])});}})()")
 
 
 def running_apps():
@@ -208,6 +427,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             if self.path == "/api/library":
+                if not self.client_address[0].startswith("127."):
+                    asegurar_modo_switch()
                 lines = [f"{a}\t{i}\t{t}\t{m}\t{n.replace(chr(9), ' ').replace(chr(10), ' ')}"
                          for a, i, t, m, n in library()]
                 return self._send(200, ("\n".join(lines) + "\n").encode())
@@ -229,6 +450,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/ping":
                 return self._send(200, b"caldera\n")
             self._send(404)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # la Switch cerró la conexión (cambió de pantalla)
         except Exception as e:
             say("error GET", self.path, e)
             self._send(503, str(e).encode())
@@ -247,15 +470,18 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 install(m.group(1))
                 return self._send(200, b"ok\n")
+            m = re.fullmatch(r"/api/ir/(\w+)", self.path)
+            if m and m.group(1) in DESTINOS:
+                ir_a(m.group(1))
+                return self._send(200, b"ok\n")
             if self.path == "/api/stop":
                 return self._send(200, f"{stop_games()}\n".encode())
             if self.path.startswith("/api/config?"):
                 cambiar_config(self.path.split("?", 1)[1])
                 return self._send(200, config_text().encode())
             if self.path == "/api/modo-switch":
-                say("reiniciando el Modo Switch (pedido por la Switch)")
                 self._send(200, b"ok\n")
-                threading.Timer(1.0, reiniciar_modo_switch).start()
+                preparar("reinicio pedido por la Switch")
                 return
             if self.path == "/api/reload":
                 write_fps(fps_on())
@@ -346,7 +572,8 @@ def config_text():
     p = c["pantalla"]
     return (f"close={1 if c['cerrar_al_salir'] else 0}\ngrace={int(c['gracia'])}\n"
             f"width={int(p['ancho'])}\nheight={int(p['alto'])}\nhz={int(p['hz'])}\n"
-            f"fps={1 if fps_on() else 0}\nwowlan={-1 if w is None else int(w)}\n")
+            f"fps={1 if fps_on() else 0}\nwowlan={-1 if w is None else int(w)}\n"
+            f"preparing={1 if preparando() else 0}\n")
 
 
 def cambiar_config(query):
@@ -396,8 +623,26 @@ def reiniciar_modo_switch():
 
 # --- Vigía -------------------------------------------------------------------
 
+# "Session state A -> B" de console_log.txt. OJO: ">>> Stopped desktop stream" de
+# streaming_log.txt NO es una desconexión: también sale al pasar del escritorio al juego.
+_sesion = {"activa": False}
+ESTADO = re.compile(r"Session state (\w+) -> (\w+)")
+
+
+def sesion_inicial():
+    """Si el ayudante arranca con un stream ya abierto, lo sabe por el final del log."""
+    if not steam_abierto():
+        return False
+    try:
+        with open(LOG, "rb") as f:
+            f.seek(max(0, os.path.getsize(LOG) - 2_000_000))
+            estados = ESTADO.findall(f.read().decode(errors="replace"))
+        return bool(estados) and estados[-1][1] == "Streaming"
+    except OSError:
+        return False
+
+
 def vigia():
-    inicio, fin = "Streaming started to", ">>> Stopped desktop stream"
     timer = None
     while not os.path.exists(LOG):
         time.sleep(2)
@@ -412,14 +657,25 @@ def vigia():
                 if os.stat(LOG).st_ino != ino:
                     f = open(LOG, errors="replace")
                     ino = os.fstat(f.fileno()).st_ino
+                elif os.path.getsize(LOG) < f.tell():
+                    f.seek(0)
             except FileNotFoundError:
                 pass
             continue
-        if inicio in line and timer:
-            timer.cancel()
-            timer = None
-            say("la Switch volvió, no cierro nada")
-        elif fin in line:
+        m = ESTADO.search(line)
+        if not m:
+            continue
+        estado = m.group(2)
+        if estado == "Streaming":
+            _sesion["activa"] = True
+            if timer:
+                timer.cancel()
+                timer = None
+                say("la Switch volvió, no cierro nada")
+            else:
+                say("la Switch se conectó")
+        elif estado == "Idle" and _sesion["activa"]:
+            _sesion["activa"] = False
             cfg = ajustes()
             if not cfg.get("cerrar_al_salir", True):
                 say("la Switch se desconectó (cerrar al salir está apagado)")
@@ -430,6 +686,8 @@ def vigia():
                 timer.cancel()
 
             def cerrar():
+                if _sesion["activa"]:
+                    return
                 try:
                     if not stop_games():
                         say("no había juegos abiertos")
@@ -440,7 +698,12 @@ def vigia():
 
 
 def main():
+    if "--montar" in sys.argv:
+        montar_discos()
+        return
+    _sesion["activa"] = sesion_inicial()
     threading.Thread(target=vigia, daemon=True).start()
+    threading.Thread(target=vigia_discos, daemon=True).start()
     say(f"Caldera ayudante en el puerto {PORT}, gracia {GRACIA}s")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

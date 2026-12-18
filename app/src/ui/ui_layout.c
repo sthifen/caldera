@@ -78,6 +78,10 @@ static void center(sl_layout *l, int y, int size, const char *s) {
 }
 /* Caldera: portada estilo Big Picture. Solo controles para toque y foco; el renderer
  * dibuja la escena completa (draw_caldera). */
+static void caldera_layout(sl_ui_model *m, sl_layout *l);
+static bool caldera_menu(const sl_ui_model *m) {
+    return m->caldera && m->caldera->count && m->caldera->host_id == m->intent.host.id;
+}
 static void caldera_layout(sl_ui_model *m, sl_layout *l) {
     snprintf(l->title, sizeof(l->title), "Caldera");
     if (m->caldera_cfg)
@@ -238,6 +242,22 @@ void sl_ui_layout(sl_ui_model *m) {
     } else {
         switch (m->page) {
         case SL_MENU:
+            if (caldera_menu(m)) {
+                int n = 0;
+                strcpy(l->title, "Menú");
+                row(l, n++, m->intent.game_id ? "Seguir jugando" : "Seguir", SL_BACK, 0);
+                if (m->caldera->config.valid)
+                    value_row(l, n++, "Contador de FPS", SL_CALDERA_FPS,
+                              m->caldera->config.fps ? "Sí" : "No");
+                if (!m->intent.game_id) { /* Big Picture: sus menús no salen en el stream. */
+                    row(l, n++, "Inicio de Steam", SL_CALDERA_GO, 0);
+                    row(l, n++, "Descargas", SL_CALDERA_GO, 1);
+                    row(l, n++, "Ajustes de Steam", SL_CALDERA_GO, 2);
+                }
+                row(l, n++, "Cerrar el juego", SL_OPEN_END_GAME, 0);
+                row(l, n++, "Volver a Caldera", SL_OPEN_DISCONNECT, 0);
+                break;
+            }
             strcpy(l->title, sl_tr(SL_T_STREAM_MENU));
             row(l, 0, sl_tr(SL_T_RESUME), SL_BACK, 0);
             row(l, 1, sl_tr(SL_T_END_GAME), SL_OPEN_END_GAME, 0);
@@ -506,6 +526,10 @@ void sl_ui_layout(sl_ui_model *m) {
                 c->w = 472;
                 c->y = c->id == 9 ? 624 : 172 + (c->id - 100) * (m->page == SL_MENU ? 104 : 88);
                 c->h = m->page == SL_MENU && c->id != 9 ? 88 : 72;
+                if (m->page == SL_MENU && c->id != 9 && caldera_menu(m)) {
+                    c->y = 156 + (c->id - 100) * 66;
+                    c->h = 60;
+                }
                 if (m->page == SL_BANDWIDTH && c->id != 9) {
                     c->y = 156 + (c->id - 100) * 68;
                     c->h = 64;

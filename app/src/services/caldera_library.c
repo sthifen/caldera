@@ -127,6 +127,8 @@ bool sl_caldera_parse_config(const char *text, size_t size, sl_caldera_config *o
             v.hz = (uint32_t)value;
         else if (!strcmp(line, "fps"))
             v.fps = value != 0;
+        else if (!strcmp(line, "preparing"))
+            v.preparing = value != 0;
         else if (!strcmp(line, "wowlan"))
             v.wowlan = (int)value;
         else
