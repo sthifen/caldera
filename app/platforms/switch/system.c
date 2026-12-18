@@ -64,7 +64,8 @@ static void import_nsteamlink(void) {
             copy_file(from, to);
             continue;
         }
-        if (!key && !conf && strcmp(e->d_name, "paired_steamid.txt") && strcmp(e->d_name, "streaming_settings.bin"))
+        if (!key && !conf && strcmp(e->d_name, "paired_steamid.txt") &&
+            strcmp(e->d_name, "streaming_stats.bin") && strcmp(e->d_name, "streaming_settings.bin"))
             continue;
         char from[512], to[512];
         if (snprintf(from, sizeof(from), NSTEAMLINK_DIR "/%s", e->d_name) < (int)sizeof(from) &&

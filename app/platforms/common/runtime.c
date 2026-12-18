@@ -2279,10 +2279,9 @@ static void execute(sl_runtime *r, sl_command cmd) {
             fail(r, sl_tr(SL_T_REQUEST_PAIR_FAILED));
     } else if (cmd.type == SL_CMD_STREAM) {
         if (!retry_test) {
-            bool readable = !cmd.test_only && sl_network_stats_load(sl_system_data_dir(), NULL);
-            unsigned action = sl_network_stats_connect_action(
-                cmd.test_only ? 2 : 0, r->settings.config->enable_video_streaming, readable);
-            r->test_active = action != 0;
+            /* Caldera: la prueba de red solo si se pide en Ajustes. NSteamLink la hace sola en
+             * la primera conexión, y si se corta no deja entrar al juego. */
+            r->test_active = cmd.test_only;
         }
         if (r->test_active)
             publish_test(r, (sl_network_test_view){.phase = SL_TEST_REQUESTING});
