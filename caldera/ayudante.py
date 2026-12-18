@@ -5,6 +5,7 @@ Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
   GET  /api/library            biblioteca en TSV: appid, instalado, última vez, minutos, nombre
   GET  /art/<appid>/cover.jpg  portada vertical reducida (240x360)
   GET  /art/<appid>/hero.jpg   fondo reducido (640x360)
+  GET  /api/info               MAC e IP de la red por donde sale la PC (para despertarla)
   POST /api/install/<appid>    pide a Steam que instale el juego en la PC
   POST /api/suspend            suspende la PC
   POST /api/stop               cierra los juegos abiertos
@@ -100,6 +101,20 @@ def install(appid):
     steam_js(f"SteamClient.Installs.OpenInstallWizard([{int(appid)}])")
 
 
+def net_info():
+    """Interfaz de la ruta por defecto: su MAC (la que mira el paquete mágico), IP y broadcast."""
+    route = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True).stdout
+    m = re.search(r"dev (\S+)", route)
+    if not m:
+        return {}
+    dev = m.group(1)
+    mac = open(f"/sys/class/net/{dev}/address").read().strip()
+    addr = subprocess.run(["ip", "-4", "-o", "addr", "show", dev], capture_output=True, text=True).stdout
+    ip = re.search(r"inet (\S+)/", addr)
+    brd = re.search(r"brd (\S+)", addr)
+    return {"dev": dev, "mac": mac, "ip": ip.group(1) if ip else "", "broadcast": brd.group(1) if brd else ""}
+
+
 # --- Arte ----------------------------------------------------------------------
 
 def _source(appid, kind):
@@ -165,6 +180,10 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 data = art(int(m.group(1)), m.group(2))
                 return self._send(200, data, "image/jpeg") if data else self._send(404)
+            if self.path == "/api/info":
+                info = net_info()
+                body = "".join(f"{k}={v}\n" for k, v in info.items())
+                return self._send(200, body.encode())
             if self.path == "/api/ping":
                 return self._send(200, b"caldera\n")
             self._send(404)

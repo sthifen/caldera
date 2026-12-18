@@ -106,6 +106,18 @@ const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *m) {
     int sel = m->caldera_sel < 0 ? 0 : m->caldera_sel >= n ? n - 1 : m->caldera_sel;
     return &m->caldera->games[view[sel]];
 }
+static void start(sl_ui_model *m, int game, bool test_only);
+static void start_id(sl_ui_model *m, int game, uint64_t game_id, bool test_only);
+static void caldera_play(sl_ui_model *m);
+bool sl_ui_caldera_online(const sl_ui_model *m) {
+    int i = m->store.registry.selected;
+    return i >= 0 && i < m->store.registry.count &&
+           sl_host_online(&m->store.registry.hosts[i], m->now);
+}
+static void caldera_notice(sl_ui_model *m, const char *text) {
+    snprintf(m->caldera_notice, sizeof(m->caldera_notice), "%s", text);
+    m->caldera_notice_at = m->now;
+}
 static int caldera_count(const sl_ui_model *m) {
     int view[SL_CALDERA_MAX];
     return sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
@@ -287,6 +299,30 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
         if (fabsf((float)m->caldera_sel - m->caldera_pos) < .002f)
             m->caldera_pos = (float)m->caldera_sel;
     }
+    if (m->caldera) {
+        bool online = sl_ui_caldera_online(m);
+        if (online && !m->caldera_was_online)
+            m->caldera_online_at = now;
+        m->caldera_was_online = online;
+        if (m->caldera_waking && m->page == SL_HOME) {
+            /* Steam tarda unos segundos en estar listo después de despertar. */
+            if (online && now - m->caldera_online_at > 4000) {
+                uint32_t appid = m->caldera_wake_appid;
+                m->caldera_waking = false;
+                m->caldera_notice[0] = 0;
+                if (appid == UINT32_MAX)
+                    start(m, -1, false);
+                else
+                    caldera_play(m); /* Vuelve a mirar: jugar o instalar. */
+            } else if (now - m->caldera_wake_at > 90000) {
+                m->caldera_waking = false;
+                caldera_notice(m, "La PC no respondió");
+            } else if (!online && now - m->caldera_wake_sent_at > 8000) {
+                m->caldera_wake_sent_at = now; /* Reintento. */
+                m->caldera_request = SL_CALDERA_REQ_WAKE;
+            }
+        }
+    }
     if (m->leaving && now >= m->leave_at + 160)
         back_now(m);
     /* Offer a found update once, when nothing else is in progress. */
@@ -350,10 +386,22 @@ static void start(sl_ui_model *m, int game, bool test_only) {
 }
 /* A en una tarjeta: jugar si está instalado; si no, pedir la instalación en la PC
  * y abrir Big Picture para ver el asistente de Steam. */
+static void caldera_wake(sl_ui_model *m, uint32_t appid) {
+    m->caldera_waking = true;
+    m->caldera_wake_appid = appid;
+    m->caldera_wake_at = m->caldera_wake_sent_at = m->now;
+    m->caldera_request = SL_CALDERA_REQ_WAKE;
+    m->caldera_request_appid = 0;
+    caldera_notice(m, "Despertando la PC…");
+}
 static void caldera_play(sl_ui_model *m) {
     const sl_caldera_game *g = sl_ui_caldera_selected(m);
     if (!g)
         return;
+    if (!sl_ui_caldera_online(m)) {
+        caldera_wake(m, g->appid);
+        return;
+    }
     if (g->installed) {
         start_id(m, -1, g->appid, false);
         return;
@@ -496,8 +544,8 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
             break;
         m->caldera_request = SL_CALDERA_REQ_SUSPEND;
         m->caldera_request_appid = 0;
-        snprintf(m->caldera_notice, sizeof(m->caldera_notice), "Suspendiendo la PC…");
-        m->caldera_notice_at = m->now;
+        m->caldera_waking = false;
+        caldera_notice(m, "Suspendiendo la PC…");
         break;
     case SL_PREV_HOST:
     case SL_NEXT_HOST:
@@ -527,7 +575,9 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
         m->focus = m->adding_host ? m->add_focus : selected(m)->focus;
         break;
     case SL_START:
-        if (m->page == SL_HOME)
+        if (sl_ui_caldera(m) && !sl_ui_caldera_online(m))
+            caldera_wake(m, UINT32_MAX);
+        else if (m->page == SL_HOME)
             start(m, -1, false);
         break;
     case SL_RECENT:

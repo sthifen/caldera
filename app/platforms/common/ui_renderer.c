@@ -1074,7 +1074,9 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
         int cw = text_width(r, clock, 24);
         draw_text(r, clock, 1232 - cw, centered_y(r, clock, 24, 16, 44, 100), 100, 44, 24,
                   cal_muted);
-        const char *name = h && h->name[0] ? h->name : "PC";
+        char name[96];
+        snprintf(name, sizeof(name), "%s%s", h && h->name[0] ? h->name : "PC",
+                 h && !sl_host_online(h, m->now) ? (m->caldera_waking ? " · despertando" : " · dormida") : "");
         int nw = text_width(r, name, 24);
         int nx = 1232 - cw - 28 - nw;
         bool online = h && sl_host_online(h, m->now);
@@ -1134,8 +1136,11 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
     rect(g, (sl_gfx_rect){0, 668, 1280, 1}, (sl_gfx_color){255, 255, 255, 22});
     if (grid && sel)
         draw_text(r, meta, 48, centered_y(r, meta, 24, 668, 52, 500), 500, 44, 24, cal_muted);
-    caldera_hint(r, "A", sel && !sel->installed ? "Instalar" : "Jugar", grid ? 470 : 400, 677,
-                 false);
+    caldera_hint(r, "A",
+                 !sl_ui_caldera_online(m)  ? "Despertar"
+                 : sel && !sel->installed ? "Instalar"
+                                          : "Jugar",
+                 grid ? 470 : 400, 677, false);
     for (int i = 0; i < l->count; ++i) {
         const sl_control *c = &l->controls[i];
         const char *key = c->id == 30   ? "Y"

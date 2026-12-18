@@ -2,8 +2,12 @@
 #include "build_identity.h"
 #include "http_route.h"
 #include "platform/system.h"
+#include <arpa/inet.h>
 #include <curl/curl.h>
+#include <netinet/in.h>
 #include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +38,9 @@ struct sl_caldera {
     char address[64];
     uint64_t host_id, host_generation, next_refresh, tick;
     sl_caldera_library *library; /* Última lista; revision 0 si no hay. */
+    uint64_t cache_generation;   /* Generación cuya lista guardada ya se cargó. */
+    uint64_t info_generation;    /* Generación cuya MAC ya se pidió a la PC. */
+    char mac[18], broadcast[16]; /* Para despertar la PC (paquete mágico). */
     art_slot art[ART_SLOTS];
     struct {
         sl_caldera_request request;
@@ -106,6 +113,76 @@ static bool request(sl_caldera *c, const char *address, const char *path, bool p
     return true;
 }
 
+
+/* ---- Archivos en la SD: lista y datos para despertar, por PC ---- */
+static void data_path(uint64_t host_id, const char *ext, char *out, size_t size) {
+    snprintf(out, size, "%s/caldera-%016llx.%s", sl_system_data_dir(), (unsigned long long)host_id,
+             ext);
+}
+static void write_file(const char *path, const void *data, size_t size) {
+    char tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f)
+        return;
+    bool ok = fwrite(data, 1, size, f) == size;
+    if (fclose(f) || !ok || rename(tmp, path))
+        unlink(tmp);
+}
+static unsigned char *read_file(const char *path, size_t limit, size_t *size) {
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    unsigned char *data = malloc(limit + 1);
+    size_t n = data ? fread(data, 1, limit, f) : 0;
+    fclose(f);
+    if (!data || !n) {
+        free(data);
+        return NULL;
+    }
+    data[n] = 0;
+    *size = n;
+    return data;
+}
+static void parse_info(const char *text, char *mac, size_t mac_size, char *brd, size_t brd_size) {
+    const char *m = strstr(text, "mac="), *b = strstr(text, "broadcast=");
+    if (m && sscanf(m + 4, "%17[0-9a-fA-F:]", mac) != 1)
+        mac[0] = 0;
+    if (b && sscanf(b + 10, "%15[0-9.]", brd) != 1)
+        brd[0] = 0;
+    (void)mac_size, (void)brd_size;
+}
+static void send_magic(const char *mac_text, const char *broadcast, const char *address) {
+    unsigned v[6];
+    if (sscanf(mac_text, "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
+        return;
+    unsigned char packet[102];
+    memset(packet, 0xff, 6);
+    for (int i = 0; i < 16; ++i)
+        for (int k = 0; k < 6; ++k)
+            packet[6 + i * 6 + k] = (unsigned char)v[k];
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0)
+        return;
+    int yes = 1;
+    setsockopt(s, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
+    const char *targets[3] = {"255.255.255.255", broadcast, address};
+    for (int round = 0; round < 3; ++round)
+        for (int t = 0; t < 3; ++t) {
+            if (!targets[t] || !targets[t][0])
+                continue;
+            struct sockaddr_in to = {.sin_family = AF_INET};
+            if (inet_pton(AF_INET, targets[t], &to.sin_addr) != 1)
+                continue;
+            unsigned short ports[2] = {9, 7};
+            for (int p = 0; p < 2; ++p) {
+                to.sin_port = htons(ports[p]);
+                sendto(s, packet, sizeof(packet), 0, (struct sockaddr *)&to, sizeof(to));
+            }
+        }
+    close(s);
+}
+
 static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id,
                             uint64_t generation) {
     unsigned char *data = NULL;
@@ -116,6 +193,11 @@ static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id
     if (fresh) {
         fresh->count = sl_caldera_parse((const char *)data, size, fresh->games, SL_CALDERA_MAX);
         fresh->host_id = host_id;
+        if (fresh->count) {
+            char path[600];
+            data_path(host_id, "tsv", path, sizeof(path));
+            write_file(path, data, size);
+        }
         pthread_mutex_lock(&c->lock);
         bool same = c->host_generation == generation;
         bool changed = c->library->host_id != host_id || c->library->count != fresh->count ||
@@ -146,12 +228,57 @@ static void *worker(void *ctx) {
             pthread_cond_wait(&c->wake, &c->lock);
             continue;
         }
+        /* 0) Al cambiar de PC: lista y MAC guardadas en la SD, sin esperar a la red. */
+        if (c->cache_generation != generation) {
+            c->cache_generation = generation;
+            c->mac[0] = c->broadcast[0] = 0;
+            pthread_mutex_unlock(&c->lock);
+            char path[600];
+            size_t size = 0;
+            data_path(host_id, "tsv", path, sizeof(path));
+            unsigned char *data = read_file(path, LIST_LIMIT, &size);
+            sl_caldera_library *cached = data ? malloc(sizeof(*cached)) : NULL;
+            if (cached) {
+                cached->count = sl_caldera_parse((const char *)data, size, cached->games, SL_CALDERA_MAX);
+                cached->host_id = host_id;
+            }
+            free(data);
+            char mac[18] = "", brd[16] = "";
+            data_path(host_id, "wake", path, sizeof(path));
+            data = read_file(path, 512, &size);
+            if (data)
+                parse_info((const char *)data, mac, sizeof(mac), brd, sizeof(brd));
+            free(data);
+            pthread_mutex_lock(&c->lock);
+            if (c->host_generation == generation) {
+                snprintf(c->mac, sizeof(c->mac), "%s", mac);
+                snprintf(c->broadcast, sizeof(c->broadcast), "%s", brd);
+                if (cached && cached->count && c->library->host_id != host_id) {
+                    cached->revision = c->library->revision + 1;
+                    sl_caldera_library *old = c->library;
+                    c->library = cached;
+                    cached = old;
+                }
+            }
+            free(cached);
+            continue;
+        }
         /* 1) Órdenes: siempre, aunque esté en pausa (suspender durante el stream). */
         if (c->order_count) {
             sl_caldera_request req = c->orders[0].request;
             uint32_t appid = c->orders[0].appid;
             memmove(&c->orders[0], &c->orders[1], sizeof(c->orders[0]) * (size_t)--c->order_count);
             pthread_mutex_unlock(&c->lock);
+            if (req == SL_CALDERA_REQ_WAKE) {
+                pthread_mutex_lock(&c->lock);
+                char mac[18], brd[16];
+                snprintf(mac, sizeof(mac), "%s", c->mac);
+                snprintf(brd, sizeof(brd), "%s", c->broadcast);
+                pthread_mutex_unlock(&c->lock);
+                send_magic(mac, brd, address);
+                pthread_mutex_lock(&c->lock);
+                continue;
+            }
             char path[64];
             if (req == SL_CALDERA_REQ_INSTALL)
                 snprintf(path, sizeof(path), "/api/install/%u", (unsigned)appid);
@@ -170,6 +297,28 @@ static void *worker(void *ctx) {
             c->next_refresh = now + REFRESH_MS;
             pthread_mutex_unlock(&c->lock);
             refresh_library(c, address, host_id, generation);
+            bool need_info = c->info_generation != generation;
+            if (need_info) {
+                unsigned char *info = NULL;
+                size_t size = 0;
+                if (request(c, address, "/api/info", false, 4096, &info, &size)) {
+                    char mac[18] = "", brd[16] = "";
+                    parse_info((const char *)info, mac, sizeof(mac), brd, sizeof(brd));
+                    if (mac[0]) {
+                        char path[600];
+                        data_path(host_id, "wake", path, sizeof(path));
+                        write_file(path, info, size);
+                        pthread_mutex_lock(&c->lock);
+                        if (c->host_generation == generation) {
+                            snprintf(c->mac, sizeof(c->mac), "%s", mac);
+                            snprintf(c->broadcast, sizeof(c->broadcast), "%s", brd);
+                            c->info_generation = generation;
+                        }
+                        pthread_mutex_unlock(&c->lock);
+                    }
+                }
+                free(info);
+            }
             pthread_mutex_lock(&c->lock);
             continue;
         }

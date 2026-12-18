@@ -236,6 +236,10 @@ typedef struct sl_ui_model {
     sl_caldera_request caldera_request; /* Lo consume la aplicación. */
     uint32_t caldera_request_appid;
     uint64_t caldera_notice_at;
+    /* Despertar la PC y luego jugar: appid pendiente (UINT32_MAX = Big Picture). */
+    bool caldera_waking, caldera_was_online;
+    uint32_t caldera_wake_appid;
+    uint64_t caldera_wake_at, caldera_wake_sent_at, caldera_online_at;
     char caldera_notice[96];
 } sl_ui_model;
 void sl_ui_init(sl_ui_model *m, const sl_auth_store *store);
@@ -282,5 +286,6 @@ void sl_ui_release_games(sl_ui_model *, float velocity);
 bool sl_ui_caldera(const sl_ui_model *);
 int sl_ui_caldera_view(const sl_ui_model *, int *out, int capacity);
 const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *);
+bool sl_ui_caldera_online(const sl_ui_model *);
 /* Rectángulo animado de la tarjeta i de la vista actual (fila o cuadrícula). */
 void sl_ui_caldera_card(const sl_ui_model *, int index, int *x, int *y, int *w, int *h);
