@@ -34,6 +34,7 @@ struct sl_ui_renderer {
         uint64_t used, ready_at;
         sl_gfx_texture *texture;
     } cal_art[CALDERA_ART];
+    sl_gfx_texture *cal_soft; /* Caja difusa blanca: sombras y brillo en un solo quad. */
     uint32_t cal_hero_now, cal_hero_before, cal_hero_shown;
     uint64_t cal_hero_at;
     struct {
@@ -768,6 +769,40 @@ static float cal_ease(float t) {
     return 1.f - powf(1.f - t, 3.f);
 }
 
+/* Sombra/brillo: textura difusa estirada. Un quad, en vez de cientos de líneas. */
+#define CAL_SOFT 64
+#define CAL_SOFT_EDGE 20
+static void caldera_soft(sl_ui_renderer *r, sl_gfx_rect box, int spread, sl_gfx_color c) {
+    if (!r->cal_soft) {
+        unsigned char *px = malloc(CAL_SOFT * CAL_SOFT * 4);
+        if (!px)
+            return;
+        for (int y = 0; y < CAL_SOFT; ++y)
+            for (int x = 0; x < CAL_SOFT; ++x) {
+                float dx = fmaxf(0.f, fabsf(x + .5f - CAL_SOFT / 2.f) - (CAL_SOFT / 2.f - CAL_SOFT_EDGE));
+                float dy = fmaxf(0.f, fabsf(y + .5f - CAL_SOFT / 2.f) - (CAL_SOFT / 2.f - CAL_SOFT_EDGE));
+                float d = sqrtf(dx * dx + dy * dy) / CAL_SOFT_EDGE;
+                float a = d >= 1.f ? 0.f : (1.f - d) * (1.f - d);
+                unsigned char *p = px + (y * CAL_SOFT + x) * 4;
+                p[0] = p[1] = p[2] = 255;
+                p[3] = (unsigned char)(255.f * a);
+            }
+        r->cal_soft = sl_gfx_create_texture(r->renderer, SL_GFX_RGBA8, SL_GFX_STATIC, CAL_SOFT, CAL_SOFT);
+        if (r->cal_soft) {
+            sl_gfx_upload(r->cal_soft, NULL, px, CAL_SOFT * 4);
+            sl_gfx_texture_blend(r->cal_soft, SL_GFX_BLEND_ALPHA);
+            sl_gfx_texture_linear(r->cal_soft, 1);
+        }
+        free(px);
+        if (!r->cal_soft)
+            return;
+    }
+    sl_gfx_texture_color(r->cal_soft, c.r, c.g, c.b);
+    sl_gfx_texture_alpha(r->cal_soft, c.a);
+    sl_gfx_rect dst = {box.x - spread, box.y - spread, box.w + 2 * spread, box.h + 2 * spread};
+    sl_gfx_copy(r->renderer, r->cal_soft, NULL, &dst);
+}
+
 /* Esquinas redondeadas horneadas en el alfa de la portada (el fondo cambia, no hay máscara). */
 static void caldera_round(sl_artwork_image *im, int radius) {
     for (int y = 0; y < radius; ++y)
@@ -918,24 +953,21 @@ static void caldera_card(sl_ui_renderer *r, const sl_ui_model *m, const sl_calde
     sl_gfx *g = r->renderer;
     if (on) {
         float pulse = cal_ease((m->now - m->caldera_sel_at) / 220.f);
-        for (int k = 18; k > 0; k -= 3)
-            rounded(g, (sl_gfx_rect){box.x - k, box.y - k + 8, box.w + 2 * k, box.h + 2 * k},
-                    14 + k, (sl_gfx_color){26, 159, 255, (Uint8)(9 * pulse)});
+        caldera_soft(r, (sl_gfx_rect){box.x, box.y + 6, box.w, box.h}, 26,
+                     (sl_gfx_color){26, 159, 255, (Uint8)(150 * pulse)});
         rounded(g, (sl_gfx_rect){box.x - 4, box.y - 4, box.w + 8, box.h + 8}, 14,
                 focused ? cal_blue : (sl_gfx_color){26, 159, 255, 150});
-    } else {
-        for (int k = 8; k > 0; k -= 4)
-            rounded(g, (sl_gfx_rect){box.x - k / 2, box.y + k, box.w + k, box.h}, 12,
-                    (sl_gfx_color){0, 0, 0, 22});
-    }
+    } else
+        caldera_soft(r, (sl_gfx_rect){box.x, box.y + 8, box.w, box.h}, 14,
+                     (sl_gfx_color){0, 0, 0, 110});
     uint64_t ready = 0;
     sl_gfx_texture *cover = caldera_art(r, game->appid, SL_CALDERA_COVER, m->now, &ready);
     float a = cover ? cal_ease((m->now - ready) / 260.f) : 0.f;
     if (a < 1.f) {
         uint32_t hsh = game->appid * 2654435761u;
-        rounded(g, box, 10,
-                (sl_gfx_color){(Uint8)(28 + (hsh >> 24) % 40), (Uint8)(38 + (hsh >> 16) % 40),
-                               (Uint8)(56 + (hsh >> 8) % 60), 255});
+        rect(g, (sl_gfx_rect){box.x + 2, box.y + 2, box.w - 4, box.h - 4},
+             (sl_gfx_color){(Uint8)(28 + (hsh >> 24) % 40), (Uint8)(38 + (hsh >> 16) % 40),
+                            (Uint8)(56 + (hsh >> 8) % 60), 255});
         draw_text(r, game->name, box.x + 10, box.y + box.h - 82, box.w - 20, 74, 24, cal_fg);
     }
     if (cover) {
@@ -944,7 +976,7 @@ static void caldera_card(sl_ui_renderer *r, const sl_ui_model *m, const sl_calde
     }
     if (!game->installed) {
         int cx = box.x + box.w - 22, cy = box.y + 22;
-        rounded(g, (sl_gfx_rect){cx - 15, cy - 15, 30, 30}, 15, (sl_gfx_color){0, 0, 0, 170});
+        caldera_soft(r, (sl_gfx_rect){cx - 12, cy - 12, 24, 24}, 8, (sl_gfx_color){0, 0, 0, 230});
         sl_gfx_draw_color(g, 255, 255, 255, 255);
         for (int k = -1; k <= 1; ++k) {
             sl_gfx_line(g, cx + k, cy - 8, cx + k, cy + 4);
@@ -968,10 +1000,10 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
     if (grid)
         rect(g, (sl_gfx_rect){0, 0, 1280, 720}, (sl_gfx_color){12, 18, 28, 200});
     else {
-        for (int x = 0; x < 1280; x += 16) {
+        for (int x = 0; x < 1280; x += 20) {
             float t = x / 1280.f;
             float a = t < .5f ? 240.f - 70.f * (t / .5f) : 170.f - 130.f * ((t - .5f) / .5f);
-            rect(g, (sl_gfx_rect){x, 0, 16, 720}, (sl_gfx_color){12, 18, 28, (Uint8)a});
+            rect(g, (sl_gfx_rect){x, 0, 20, 720}, (sl_gfx_color){12, 18, 28, (Uint8)a});
         }
         for (int y = 330; y < 720; y += 6) {
             float t = (y - 330) / 390.f;
@@ -1568,6 +1600,7 @@ void sl_ui_renderer_destroy(sl_ui_renderer *r) {
     }
     for (int i = 0; i < CALDERA_ART; ++i)
         sl_gfx_destroy_texture(r->cal_art[i].texture);
+    sl_gfx_destroy_texture(r->cal_soft);
     sl_gfx_destroy_texture(r->overlay);
     free(r->base_ui);
     sl_gfx_destroy_texture(r->backdrop);
