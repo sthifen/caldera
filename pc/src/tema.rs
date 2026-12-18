@@ -56,14 +56,14 @@ pub fn aplicar(ctx: &egui::Context) {
     fuente(
         ctx,
         "texto",
-        &["/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf", "/usr/share/fonts/google-noto/NotoSans-Regular.ttf"],
+        &["/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf", "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", r"C:\Windows\Fonts\segoeui.ttf"],
         FontFamily::Proportional,
         true,
     );
     fuente(
         ctx,
         "fuerte",
-        &["/usr/share/fonts/google-noto/NotoSans-SemiBold.ttf", "/usr/share/fonts/google-noto/NotoSans-Bold.ttf"],
+        &["/usr/share/fonts/google-noto/NotoSans-SemiBold.ttf", "/usr/share/fonts/google-noto/NotoSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", r"C:\Windows\Fonts\seguisb.ttf"],
         FontFamily::Name("fuerte".into()),
         true,
     );

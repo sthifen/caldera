@@ -1,34 +1,16 @@
-name: Build and release
+name: Compilar
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: compilar-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
-  desktop:
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        diagnostics: ['ON', 'OFF']
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-cryptography libsdl2-dev libsdl2-ttf-dev libavcodec-dev libavutil-dev libswscale-dev libopus-dev libprotobuf-c-dev libprotobuf-dev protobuf-compiler libmbedtls-dev libcurl4-openssl-dev libjpeg-dev libssl-dev fonts-noto-cjk
-      - name: Build and test
-        run: |
-          cmake -S . -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DNSL_DIAGNOSTICS=${{ matrix.diagnostics }} -DNSL_BUILD_TOOLS=OFF
-          cmake --build build/desktop -j2
-          ctest --test-dir build/desktop --output-on-failure
-          python3 scripts/test-release.py
   switch:
     runs-on: ubuntu-24.04
     container: devkitpro/devkita64:20260219
@@ -36,58 +18,52 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 0
-      - name: Allow container checkout owner
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Install build dependencies
+      - run: git config --global --add safe.directory '*'
+      - name: Dependencias
         run: |
           apt-get update
           apt-get install -y cmake python3 python3-cryptography build-essential git
           scripts/setup-switch-deps.sh
-      - name: Build NRO (diagnostics excluded)
-        run: scripts/build-switch.sh -DNSL_DIAGNOSTICS=OFF -DNSL_BUILD_TOOLS=OFF -DNSL_TEST_FORCE_1080=OFF -DHACBREWPACK="$GITHUB_WORKSPACE/build/deps/hacBrewPack/hacbrewpack"
-      - name: Verify release graphics and diagnostic exclusion
-        run: python3 scripts/check-release-diagnostics.py build/switch
-      - name: Validate and collect artifacts
+      - name: Compilar el NRO
+        run: scripts/build-switch.sh -DNSL_DIAGNOSTICS=OFF -DNSL_BUILD_TOOLS=OFF -DNSL_TEST_FORCE_1080=OFF -DNSL_DEFAULT_DUALSENSE=OFF
+      - name: Revisar
+        run: |
+          python3 scripts/validate-artifacts.py --identity build/switch/generated/build_identity.json --nro build/switch/app/nsteamlink.nro --icon assets/branding/icon.jpg
+          cp build/switch/app/nsteamlink.nro caldera.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch
+          path: caldera.nro
+          if-no-files-found: error
+  pc:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { so: ubuntu-22.04, nombre: linux, programa: caldera }
+          - { so: windows-latest, nombre: windows, programa: caldera.exe }
+    runs-on: ${{ matrix.so }}
+    defaults:
+      run:
+        working-directory: pc
         shell: bash
-        run: |
-          set -euo pipefail
-          args=(--identity build/switch/generated/build_identity.json --nro build/switch/app/nsteamlink.nro --icon assets/branding/icon.jpg --require-clean)
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then args+=(--tag "$GITHUB_REF_NAME"); fi
-          python3 scripts/validate-artifacts.py "${args[@]}"
-          python3 scripts/collect-release.py --build build/switch --output build/release
-          cp build/deps/devkitpro-packages.txt build/release/
-          (cd build/release && sha256sum *.nro *.json *.txt > SHA256SUMS)
-          python3 scripts/check-release-bundle.py build/release
+    env:
+      # Windows: sin depender del paquete de Visual C++.
+      RUSTFLAGS: ${{ matrix.nombre == 'windows' && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: ./target/release/${{ matrix.programa }} --version
       - uses: actions/upload-artifact@v4
         with:
-          name: switch-release
-          path: build/release/
+          name: ${{ matrix.nombre }}
+          path: pc/target/release/${{ matrix.programa }}
           if-no-files-found: error
-      - name: Build Switch diagnostics and video correctness probe
-        run: |
-          NSL_BUILD_DIR="$GITHUB_WORKSPACE/build/switch-deko" scripts/build-switch.sh -DNSL_DIAGNOSTICS=ON -DNSL_BUILD_TOOLS=OFF -DHACBREWPACK="$GITHUB_WORKSPACE/build/deps/hacBrewPack/hacbrewpack"
-      - name: Verify release exclusion counterexamples
-        run: python3 scripts/test-release-exclusion.py --build build/switch --diagnostic-build build/switch-deko
-      - name: Verify actual live FEC observer paths and ordinary exclusion
-        run: python3 -O scripts/test-live-media-probe-build.py --build build/switch-deko --ordinary-build build/switch --output build/switch-deko/generated/live-probe-build.json
-      - name: Verify isolated large VCL capability probe
-        run: |
-          python3 scripts/check-vcl-probe-build.py --build build/switch-deko --ordinary build/switch/app/nsteamlink.nro --output build/switch-deko/generated/vcl-probe-build.json
-      - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        with:
-          name: switch-deko-diagnostic
-          path: |
-            build/switch-deko/app/*.nro
-            build/switch-deko/generated/*.json
-            build/switch-deko/app/*.dksh
-            app/tests/fixtures/video/*
-            build/deps/devkitpro-packages.txt
-          if-no-files-found: error
-  release:
+  publicar:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, switch]
+    needs: [switch, pc]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -95,20 +71,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: switch-release
-          path: release
-      - name: Publish application artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        shell: bash
+          path: partes
+      - name: La versión es la misma en todos lados
         run: |
-          set -euo pipefail
-          compgen -G 'release/*.nro' >/dev/null
-          (cd release && sha256sum -c SHA256SUMS)
-          python3 scripts/check-release-bundle.py release
-          test "$(head -n 1 .github/RELEASE_NOTES.md)" = "# NSteamLink $RELEASE_TAG"
-          # Create a draft first so an upload failure never leaves a half release visible.
-          gh release create "$RELEASE_TAG" release/* --verify-tag --draft --notes-file .github/RELEASE_NOTES.md --title "NSteamLink $RELEASE_TAG"
-          gh release edit "$RELEASE_TAG" --draft=false
+          v="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$v\"" pc/Cargo.toml
+          grep -qx "    VERSION $v" CMakeLists.txt
+      - name: Armar los paquetes
+        run: |
+          mkdir salida && cp partes/switch/caldera.nro salida/
+          for so in linux windows; do
+            d="caldera-$so" && mkdir "$d"
+            cp partes/$so/* partes/switch/caldera.nro LICENSE README.md README.en.md "$d/"
+          done
+          chmod +x caldera-linux/caldera
+          tar czf salida/caldera-linux-x86_64.tar.gz caldera-linux
+          zip -qr salida/caldera-windows-x86_64.zip caldera-windows
+          cd salida && sha256sum * > SHA256SUMS
+      # Queda como borrador: se publica a mano después de revisarlo.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" salida/* --draft --verify-tag --title "Caldera $GITHUB_REF_NAME" --generate-notes

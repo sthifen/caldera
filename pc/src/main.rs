@@ -1,9 +1,16 @@
-//! Caldera para PC: configura y repara lo que Caldera necesita en la PC.
-//! Es opcional: el ayudante y la Switch funcionan sin esta app.
+//! Caldera para PC. Un solo programa: la ventana (configurar y reparar) y el ayudante que
+//! atiende a la Switch. La ventana es opcional; el ayudante es el que hace falta.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod ajustes;
 mod app;
+mod arte;
+mod ayudante;
+mod fps;
+mod plataforma;
+mod registro;
 mod sistema;
+mod steam;
 mod switch;
 mod tema;
 
@@ -11,14 +18,39 @@ use std::path::PathBuf;
 
 const AYUDA: &str = "Caldera para PC
 
-Uso: caldera [opciones]
+Uso: caldera [orden u opciones]
+
+  (nada)                Abre la ventana
+  instalar              Instala el ayudante para que arranque solo con la sesión
+  desinstalar           Lo quita (tus ajustes quedan)
+  ayudante              Corre el ayudante aquí mismo
+  modo-normal           Sale del Modo Switch y abre Steam en el escritorio
+  enviar                Manda Caldera a la Switch conectada, sin abrir la ventana
 
   --tarjeta N           Abre en la sección N (0 Inicio … 8 Registro)
-  --enviar              Manda Caldera a la Switch conectada (MTP) sin abrir la ventana
-  --captura f.png:MS    Guarda una captura de la ventana a los MS ms (varias: repetir) y cierra
-  --ayuda               Esta ayuda";
+  --captura f.png:MS    Guarda una captura de la ventana a los MS ms (se puede repetir) y cierra
+  --ayuda, --version";
 
-fn icono() -> egui::IconData {
+fn terminar(r: Result<String, String>) -> ! {
+    match r {
+        Ok(t) => {
+            println!("{t}");
+            std::process::exit(0)
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+    }
+}
+
+fn enviar() -> Result<String, String> {
+    let sd = switch::buscar().sd.ok_or("No hay ninguna Switch conectada")?;
+    let l = switch::local().ok_or("No encuentro caldera.nro en la PC")?;
+    switch::enviar(&sd, &l)
+}
+
+pub fn icono() -> egui::IconData {
     let n = 128u32;
     let mut px = vec![0u8; (n * n * 4) as usize];
     let f = |x: f32, y: f32| -> f32 {
@@ -62,36 +94,28 @@ fn icono() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    plataforma::usar_consola();
     let mut arranque = app::Arranque::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--ayuda" | "--help" | "-h" => {
-                println!("{AYUDA}");
-                return Ok(());
-            }
+            "ayudante" => terminar(ayudante::correr().map(|_| String::new())),
+            #[cfg(not(windows))]
+            "modo-switch" => terminar(plataforma::modo_correr().map(|_| String::new())),
+            "modo-normal" => terminar(sistema::modo_normal()),
+            "instalar" => terminar(plataforma::instalar()),
+            "desinstalar" => terminar(plataforma::desinstalar()),
+            "enviar" | "--enviar" => terminar(enviar()),
+            "--ayuda" | "--help" | "-h" => terminar(Ok(AYUDA.into())),
+            "--version" | "-V" => terminar(Ok(concat!("Caldera ", env!("CARGO_PKG_VERSION")).into())),
             "--tarjeta" => arranque.tarjeta = args.next().and_then(|v| v.parse().ok()),
             "--captura" => {
                 if let Some((f, ms)) = args.next().as_deref().and_then(|v| v.rsplit_once(':')) {
                     arranque.capturas.push((PathBuf::from(f), ms.parse().unwrap_or(1500)));
                 }
             }
-            "--enviar" => {
-                let sw = switch::buscar();
-                let (Some(sd), Some(l)) = (sw.sd, switch::local()) else {
-                    eprintln!("No hay Switch conectada por MTP o no encuentro el .nro");
-                    std::process::exit(1);
-                };
-                match switch::enviar(&sd, &l) {
-                    Ok(t) => println!("{t}"),
-                    Err(e) => {
-                        eprintln!("{e}");
-                        std::process::exit(1);
-                    }
-                }
-                return Ok(());
-            }
-            otro => eprintln!("Opción desconocida: {otro} (usa --ayuda)"),
+            otro => terminar(Err(format!("Opción desconocida: {otro} (usa --ayuda)"))),
         }
     }
     let opciones = eframe::NativeOptions {

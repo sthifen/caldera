@@ -632,7 +632,7 @@ void sl_ui_caldera_cfg_row(const sl_ui_model *m, int row, const char **label, ch
     case SL_CFG_NSL:
         *label = "Más ajustes";
         *kind = 2;
-        *detail = "Idioma, sonido, emparejar PCs y el resto de ajustes de NSteamLink.";
+        *detail = "Idioma, sonido, emparejar PCs y el resto de ajustes de la app.";
         break;
     }
 }

@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#define SL_SHORTCUT_ID UINT64_C(0x01004e534c4b1000)
+#define SL_SHORTCUT_ID UINT64_C(0x010043414c441000)
 typedef void (*sl_shortcut_hash)(void *out, const void *data, size_t size);
 typedef bool (*sl_shortcut_seal)(void *context, unsigned char *header);
 typedef struct sl_shortcut_package {

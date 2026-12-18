@@ -1,3 +1,8 @@
+# Caldera
+
+- `icon.jpg` (256×256) y `caldera-icon-source.png`: la gota de Caldera, propia de este proyecto. Es la misma de Caldera para PC.
+- Lo demás (`icon-source.png`, `background*`) viene de NSteamLink; sus notas originales siguen abajo.
+
 # NSteamLink artwork
 
 原创折带 N，播放方向以负形呈现；薄荷青、珊瑚橙与紫色边缘对应应用配色。

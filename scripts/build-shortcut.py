@@ -43,7 +43,7 @@ def main():
     source = work / 'source'
     source.mkdir(exist_ok=True)
     original = (root / 'third_party/nx-hbloader/source/main.c').read_text()
-    original = original.replace('"sdmc:/hbmenu.nro"', '"sdmc:/switch/nsteamlink/nsteamlink.nro"')
+    original = original.replace('"sdmc:/hbmenu.nro"', '"sdmc:/switch/caldera/caldera.nro"')
     needle = "if (g_nextNroPath[0] == '\\0')\n    {"
     assert original.count(needle) == 1
     original = original.replace(needle, "static bool launched = false;\n    " + needle +
@@ -63,7 +63,7 @@ def main():
     shutil.copyfile(work / 'hbl.nso', work / 'exefs/main')
     shutil.copyfile(work / 'hbl.npdm', work / 'exefs/main.npdm')
     tools = Path(os.environ.get('DEVKITPRO', '/opt/devkitpro')) / 'tools/bin'
-    subprocess.run([str(tools / 'nacptool'), '--create', 'NSteamLink', 'kxn', '1.0.0',
+    subprocess.run([str(tools / 'nacptool'), '--create', 'Caldera', 'sthifen, kxn', '1.0.0',
                     str(work / 'control/control.nacp')], check=True)
     shutil.copyfile(root / 'assets/branding/icon.jpg', work / 'control/icon_AmericanEnglish.dat')
     # Public synthetic test vector. This is deliberately not a production keyset.

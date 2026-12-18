@@ -1,108 +1,90 @@
-<p align="center">
-  <img src="assets/branding/icon.jpg" alt="NSteamLink" width="112" height="112">
-</p>
+<p align="center"><img src="assets/branding/icon.jpg" alt="Caldera" width="112"></p>
 
-# NSteamLink
+# Caldera
 
-**把电脑上的 Steam 游戏，带到 Switch 上玩。**
+**Tus juegos de Steam de la PC, en la Switch, sin levantarte.**
 
-NSteamLink 是一款面向 Nintendo Switch 自制系统的 Steam Remote Play 客户端。
-电脑运行游戏，Switch 接收画面和声音，并把你的操作传回电脑。
-拿起 Joy-Con，选择电脑，就可以继续上次的游戏。
+Abrís Caldera en la Switch, ves tu biblioteca con portadas, tocás un juego y la PC hace el resto.
+Está basada en [NSteamLink](https://github.com/kxn/nsteamlink). [English](README.en.md)
 
-[下载最新版](https://github.com/kxn/nsteamlink/releases/latest) · [English](README.en.md) · [反馈问题](https://github.com/kxn/nsteamlink/issues)
+![Caldera para PC](docs/images/caldera-pc.png)
 
-![中文首页：带封面的最近游玩卡片](docs/images/home-zh.jpg)
+Son dos partes:
 
-## 能做什么
+- **La app de la Switch** (`caldera.nro`): biblioteca, transmisión y menús.
+- **Caldera para PC** (Linux y Windows): un ayudante que abre Steam solo y atiende a la Switch, y una ventana para configurar y arreglar.
 
-- **配对一次，随时连接**：首页持续查找电脑，分别保存每台电脑的配对和最近游戏。
-- **从最近游戏继续**：带封面的游戏卡片，选中即可请求电脑启动游戏并开始串流。
-- **适合掌机的操作**：摇杆、方向键和触摸都能浏览游戏；卡片支持横向平滑滚动。
-- **专心玩游戏**：全屏画面、Joy-Con 振动，菜单按需呼出，不常驻遮挡。
-- **陀螺仪输入**：将 Switch 六轴传给 Steam Input；在 Steam 手柄桌面布局中配置陀螺仪为鼠标后，可转动 Switch 控制指针。
-- **在 Switch 上结束游戏**：可以只断开串流，也可以请求电脑退出游戏。
-- **按自己的习惯使用**：中英文界面、画面偏好和界面提示音。
-- **从 HOME 菜单启动**：应用内添加启动入口，后续直接点图标打开。
-- **自动检查更新**：启动时提示新版本，确认后自动下载并替换 NRO。
+## Qué hace
 
-## 开始游玩
+- Toda la biblioteca en la Switch, con portadas; también instala juegos.
+- Prepara Steam solo cuando abrís Caldera.
+- **− y + juntos** durante el juego: menú con FPS, ajustes y Big Picture.
+- Si cerrás la app o se apaga la Switch, cierra el juego en la PC. Si solo se cortó el WiFi, espera.
+- La PC no se duerme mientras jugás. Desde la Switch podés suspenderla y despertarla.
+- No te deja esperando por los shaders.
 
-你需要一台能运行自制软件的 Switch，以及一台开启了 **Steam Remote Play** 的电脑。
-先让两台设备连接同一局域网；电脑需要保持开机并运行 Steam。
+## Linux y Windows
 
-1. 从 [Releases](https://github.com/kxn/nsteamlink/releases/latest) 下载 `.nro` 文件。
-2. 将它保存为 SD 卡上的 `switch/nsteamlink/nsteamlink.nro`。
-3. 从相册打开 hbmenu，运行 NSteamLink，按 **A 添加到 HOME 菜单**并确认；返回后从 HOME 入口启动。也可以**按住 R 启动一个游戏**，从全内存 hbmenu 打开。
-4. 选择发现的电脑，将 Switch 显示的配对码输入电脑上的 Steam，按提示完成连接。
+| | Linux | Windows |
+|---|---|---|
+| Biblioteca, instalar, cerrar juegos, suspender, menús | ✔ | ✔ |
+| Preparar Steam solo | ✔ | ✔ |
+| El juego no sale en el monitor de la PC | ✔ (gamescope) | Solo con un monitor virtual (experimental) |
+| Contador de FPS | MangoHud, o el de Steam | El de Steam |
+| No dormirse con la tapa cerrada | ✔ | Se cambia en las opciones de energía |
+| Enviar la app a la Switch | USB (MTP) | microSD en la PC, o copiar a mano |
 
-**相册 applet 模式只用于安装 HOME 入口，不能串流。** 提示页按 A 安装、B 返回；安装入口不需要游戏卡，仍需自制系统支持自制应用的安装和启动。
+Windows no tiene algo como la pantalla virtual de gamescope. Para que el juego no salga en tu
+monitor hay que instalar [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
+y activarlo en **Pantalla**.
 
-首次可以用 **Y 打开 Steam**。游玩后，首页会记录最近游戏；下次可以直接选择卡片启动。
+> Se usa a diario en Fedora con GNOME y NVIDIA. La versión de Windows es nueva: pasa sus pruebas
+> con Wine, pero todavía no se probó en una PC con Windows real. Tampoco se probó Steam en Flatpak.
 
-没有已保存的网络测试结果时，连接会先测网，再继续串流；局域网也适用。
-结果页按 **A** 应用推荐设置并继续，按 **B** 保留原设置并继续；测网期间按 **B** 取消连接。
-也可以在选中在线电脑后打开 **X 设置 → 网络 → 网络测试** 单独测试，完成后返回网络设置。
-带宽设置中的“自动”和“无限制”可进行带宽测试；固定码率则测试该码率下的传输情况。
-测网失败时，关闭提示会取消此次连接并返回；不会自动续接或应用推荐设置。
+## Instalar
 
-普通串流建立底层连接时最多等待约 10 秒。连接建立后，暂时没有新画面会继续等待；
-连接故障、电脑明确结束会话或手动取消仍会结束串流。
+Necesitás una Switch con homebrew, y en la PC Steam con **Remote Play** activado. Las dos en la misma red.
 
-![启动游戏：以所选游戏封面为背景的连接界面](docs/images/game-launch.jpg)
+**1. PC.** Bajá el paquete de tu sistema y descomprimilo.
 
-## 常用操作
+- **Linux:** instalá `gamescope` (y `mangohud` si querés) y corré `./caldera instalar`. Hace falta systemd.
+- **Windows:** abrí `caldera.exe` → **Problemas** → **Instalar**. Windows puede avisar que no conoce el programa, y pide permiso para el cortafuegos.
 
-| 场景 | 操作 |
-|---|---|
-| 选择游戏 | 左右推动摇杆／方向键，或触摸滑动卡片 |
-| 切换电脑 | L / R（多台电脑时显示提示） |
-| 启动所选游戏／确认 | A |
-| 打开 Steam | Y |
-| 打开设置 | X |
-| 返回／退出 | B |
-| 串流中呼出菜单 | 同时长按 **− 和 + 0.8 秒** |
-| 串流中发送 Steam Guide | 短按截图键（可在“设置 → 应用 → Steam Guide 键”中关闭） |
+La primera vez reiniciá Steam, para que acepte órdenes de Caldera.
 
-Switch 客户端默认以 Switch Pro 模式连接 Steam，面键按字母对应。
-客户端可播放 Steam 发来的普通双路震动和 Nintendo 原生效果。
+**2. Switch.** Copiá `caldera.nro` a `switch/caldera/caldera.nro` en la microSD.
 
-首页和菜单也支持触摸。串流菜单中的 **断开连接** 会让电脑上的游戏继续运行；
-**结束游戏并断开** 则请求主机退出游戏并断开连接。串流菜单仅保留继续游玩、结束游戏并断开、断开连接；设置从首页进入。
+**3. Primera vez.** Abrí Caldera desde hbmenu y aceptá agregarla al menú HOME: desde el álbum no puede
+transmitir. Elegí tu PC y escribí en Steam el código que muestra la Switch. Si ya usabas NSteamLink,
+se trae tus PCs y ajustes sola, y las dos apps pueden convivir.
 
-![串流菜单：继续游玩、结束游戏与断开连接](docs/images/streaming-menu.jpg)
-陀螺仪动作由电脑上的 Steam Input 布局决定。桌面鼠标控制已经实机验证；游戏内需要
-分别配置对应游戏的手柄布局，游戏内效果及兼容性尚未验证。
+## Seguridad
 
-在 **设置 → 画面与声音 → 分辨率** 中选择自动、720p 或 1080p。
-自动模式在每次连接时选择掌机 720p、底座 1080p，目标最高 60 帧；修改后下次连接生效。
-掌机也可手动选择 1080p：接收、解码完整的 1080p 视频，再缩放到 720p 内屏。
-插拔底座会切换本地输出尺寸，正在进行的串流分辨率保持不变；重新连接后按新模式选择。
-电脑的编码设置和网络情况仍可能限制实际视频尺寸与帧率。
+- El ayudante escucha en el puerto **8796** y solo contesta a la red local. **No tiene contraseña**: cualquiera en tu
+  red puede ver tu biblioteca, cerrar juegos o suspender la PC. Usalo en redes de confianza.
+- Para hablar con Steam activa su canal de depuración (`.cef-enable-remote-debugging`), que solo escucha en la
+  propia PC. Cualquier programa que corra en tu PC podría usarlo. Para quitarlo, borrá ese archivo de la carpeta de Steam.
+- Las portadas que no están en la PC se bajan de los servidores de Steam. Caldera no manda datos a ningún otro lado.
 
-## 添加到 HOME 菜单
+`caldera desinstalar` quita todo menos tus ajustes.
 
-打开 **X 设置 → 应用 → 添加到 HOME 菜单**，确认后即可添加入口，无需手动提供密钥文件。
-这需要你的自制系统支持自制应用的安装与启动。
+## Compilar
 
-入口会打开 SD 卡上的 `switch/nsteamlink/nsteamlink.nro`，请保留这个文件。
-升级时确认启动时的更新提示，或将新版 NRO 替换到同一路径即可，无需重复添加入口。
-可在 **X 设置 → 应用** 中关闭自动检查更新。
+```sh
+git clone --recursive <este repo> && cd caldera
+./compilar-switch.sh               # build/caldera.nro (usa podman o docker)
+cd pc && cargo build --release     # target/release/caldera
+```
 
-![Switch HOME 菜单中的 NSteamLink 启动入口](docs/images/home-menu-shortcut.jpg)
+`pc/` es la parte de la PC; lo propio de cada sistema está en `pc/src/plataforma/`. `app/` es la de la Switch.
+La documentación técnica de NSteamLink está en [`docs/`](docs/nsteamlink/README.md) (en chino).
 
-## 获取帮助
+Para publicar una versión: cambiar el número en `CMakeLists.txt` y `pc/Cargo.toml`, y subir una etiqueta `vX.Y.Z`.
 
-遇到问题可以 [提交 Issue](https://github.com/kxn/nsteamlink/issues)，附上界面右上角的
-版本号、复现步骤，以及截图或错误提示，方便定位。
+## Créditos y licencia
 
-想了解实现或参与开发，请阅读 [技术与开发指南](docs/TECHNICAL.md)。
+Caldera sale de [NSteamLink](https://github.com/kxn/nsteamlink), de kxn y colaboradores: todo el cliente de Remote
+Play es su trabajo, y su historial está en este repo. Usa también IHSlib, FFmpeg, SDL, libnx, devkitPro, nx-hbloader, egui y otros.
 
-## 致谢与许可
-
-特别感谢群友 **Sven** 提供初代 Nintendo Switch，支持本项目的开发与实机测试。
-
-感谢 IHSlib、FFmpeg、SDL、libnx、devkitPro 和 nx-hbloader 等开源项目。
-NSteamLink 以 [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html) 发布，第三方组件遵循各自的许可证。
-
-本项目是社区开发的非官方客户端，与 Valve 或 Nintendo 无关联。
+[GPLv3](LICENSE); cada componente de terceros conserva su licencia.
+Proyecto no oficial, sin relación con Valve ni Nintendo.

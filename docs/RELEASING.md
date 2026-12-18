@@ -89,7 +89,7 @@ NACP 不要求选择 Nintendo 用户；配置仍使用项目既有 SD 卡路径�
 在全内存 hbmenu 启动 NRO，选项 → 添加到 HOME 菜单 → A 添加。
 会将当前 SD 上的 NRO 保存到 `sdmc:/switch/nsteamlink/nsteamlink.nro`。
 若 netloader 的来源文件不可读，按提示手动将 NRO 放到该路径并从 hbmenu 打开后添加。
-该入口使用独立 ID `01004e534c4b1000`，依赖上述 NRO。
+该入口使用独立 ID `010043414c441000`，依赖上述 NRO。
 安装需要 CFW 支持自制应用安装与启动；程序不改动系统验证策略。
 
 HOME 入口只需添加一次，后续更新替换固定路径下的 NRO。删除入口用系统数据管理，

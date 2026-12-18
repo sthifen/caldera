@@ -1,6 +1,7 @@
 //! Ventana: tarjetas arriba (estilo CardsNX) y un panel animado abajo con la sección elegida.
 
 use crate::ajustes::{Ajustes, PERFILES};
+use crate::plataforma;
 use crate::sistema::{self, Estado};
 use crate::switch::{self, EnSd, Local, Switch};
 use crate::tema::{self, *};
@@ -165,14 +166,13 @@ impl App {
             return 0;
         }
         let mut n = 0;
-        n += (!e.ayudante_unidad || !e.ayudante_responde) as usize;
-        n += (e.ayudante_unidad && !e.ayudante_auto) as usize;
-        n += (!e.cdp_flag) as usize;
-        n += (!e.gamescope) as usize;
-        n += (!e.mangohud) as usize;
+        n += (!e.ayudante_instalado || !e.ayudante_responde || e.ayudante_viejo) as usize;
+        n += (e.ayudante_instalado && !e.ayudante_auto) as usize;
+        n += (!e.hay_steam) as usize;
+        n += (e.hay_steam && !e.cdp_flag) as usize;
+        n += (cfg!(not(windows)) && !e.gamescope) as usize;
         n += (e.wowlan == Some(false)) as usize;
         n += (e.cortafuegos_ok == Some(false)) as usize;
-        n += (!e.modo_switch_script) as usize;
         n
     }
 
@@ -645,8 +645,10 @@ impl App {
             ("Estás jugando en la Switch", "Todo funciona. Los cambios de transmisión se aplican la próxima vez que abras Caldera.")
         } else if n == 0 && e.modo_switch {
             ("Todo listo para jugar", "Abrí Caldera en la Switch y elegí un juego.")
+        } else if n == 0 && self.aj.auto_modo_switch {
+            ("Todo listo para jugar", "Abrí Caldera en la Switch: Steam se prepara solo.")
         } else if n == 0 {
-            ("Casi listo", "Encendé el Modo Switch para que el juego se vea solo en la Switch.")
+            ("Casi listo", "Encendé el Modo Switch para jugar desde la Switch.")
         } else {
             ("Hay cosas por revisar", "Mirá la tarjeta Problemas: casi todo se arregla con un botón.")
         };
@@ -674,18 +676,23 @@ impl App {
                     e.wowlan,
                     match e.wowlan {
                         Some(true) => "Se puede despertar desde la Switch",
-                        Some(false) => "Despertar por WiFi apagado",
-                        None => "Despertar: no aplica (sin WiFi)",
+                        Some(false) => "Despertar desde la Switch apagado",
+                        None => "Despertar: no disponible",
                     },
                 );
                 ui.end_row();
             });
         });
+        let donde = if cfg!(windows) { "en Big Picture" } else { "en la pantalla virtual" };
         grupo(ui, "Modo Switch", |ui| {
             fila(
                 ui,
-                if e.modo_switch { "Steam está en la pantalla virtual" } else { "Steam está en el escritorio" },
-                "En Modo Switch el juego se ve solo en la Switch, no en el monitor, y Steam no pide permiso para compartir pantalla.",
+                &if e.modo_switch { format!("Steam está {donde}") } else { "Steam está en el escritorio".to_string() },
+                if cfg!(windows) {
+                    "Steam en Big Picture, listo para la Switch. Al terminar vuelve solo al escritorio."
+                } else {
+                    "En Modo Switch el juego se ve solo en la Switch, no en el monitor, y Steam no pide permiso para compartir pantalla."
+                },
                 |ui| {
                     if e.modo_switch {
                         if boton(ui, "Volver a Steam normal", false).clicked() {
@@ -704,8 +711,27 @@ impl App {
                 },
             );
         });
+        grupo(ui, "Al abrir Caldera en la Switch", |ui| {
+            let mut v = self.aj.auto_modo_switch;
+            fila(ui, "Preparar Steam solo", "Abre Steam en Modo Switch si no lo está. No hace nada si alguien está jugando en la PC.", |ui| {
+                interruptor(ui, &mut v);
+            });
+            self.aj.auto_modo_switch = v;
+            let mut v = self.aj.saltar_shaders;
+            fila(ui, "No esperar por los shaders", "Los juegos abren enseguida y los shaders se bajan después. Puede haber tirones la primera vez.", |ui| {
+                interruptor(ui, &mut v);
+            });
+            self.aj.saltar_shaders = v;
+            if cfg!(not(windows)) {
+                let mut v = self.aj.montar_discos;
+                fila(ui, "Montar los discos con juegos", "Los discos externos donde Steam tiene bibliotecas.", |ui| {
+                    interruptor(ui, &mut v);
+                });
+                self.aj.montar_discos = v;
+            }
+        });
         let _ = ocupado;
-        nota(ui, "Esta app es opcional: Caldera funciona igual sin ella. Sirve para configurar y arreglar.");
+        nota(ui, "Esta ventana es opcional: el ayudante funciona sin ella. Sirve para configurar y arreglar.");
     }
 
     fn s_transmision(&mut self, ui: &mut Ui) {
@@ -777,7 +803,7 @@ impl App {
 
     fn s_pantalla(&mut self, ui: &mut Ui, e: &Estado) {
         let ctx = ui.ctx().clone();
-        titulo(ui, "Pantalla virtual", "La pantalla invisible donde corre Steam en Modo Switch.");
+        titulo(ui, "Pantalla virtual", if cfg!(windows) { "Lo que usa el monitor virtual, si tenés uno." } else { "La pantalla invisible donde corre Steam en Modo Switch." });
         grupo(ui, "", |ui| {
             let modos = [(1280, 720), (1600, 900), (1920, 1080)];
             let mut i = modos.iter().position(|&(w, h)| w == self.aj.pantalla.ancho && h == self.aj.pantalla.alto).unwrap_or(0);
@@ -790,6 +816,25 @@ impl App {
                 segmentos(ui, "hz", &["30", "60"], &mut hz);
             });
             self.aj.pantalla.hz = if hz == 0 { 30 } else { 60 };
+            if cfg!(windows) {
+                let mut v = self.aj.pantalla.monitor_virtual;
+                fila(
+                    ui,
+                    "Usar un monitor virtual (experimental)",
+                    if e.monitor_virtual {
+                        "Pasa a ser el principal mientras jugás, así el juego no sale en tu monitor. Al terminar vuelve todo a su lugar."
+                    } else {
+                        "No encontré ninguno. Con Virtual Display Driver instalado, el juego no sale en tu monitor."
+                    },
+                    |ui| {
+                        ui.add_enabled_ui(e.monitor_virtual || v, |ui| {
+                            interruptor(ui, &mut v);
+                        });
+                    },
+                );
+                self.aj.pantalla.monitor_virtual = v;
+                return;
+            }
             let mut gpu = if self.aj.pantalla.gpu == "nvidia" { 1 } else { 0 };
             fila(
                 ui,
@@ -802,9 +847,14 @@ impl App {
                 },
             );
             self.aj.pantalla.gpu = if gpu == 1 { "nvidia".into() } else { "integrada".into() };
+            let mut v = self.aj.pantalla.visible;
+            fila(ui, "Verla también en el monitor", "Abre la pantalla virtual en una ventana, para ver qué está pasando.", |ui| {
+                interruptor(ui, &mut v);
+            });
+            self.aj.pantalla.visible = v;
         });
         grupo(ui, "", |ui| {
-            fila(ui, "Se aplica al reiniciar el Modo Switch", "Reiniciar cierra Steam y el juego abierto.", |ui| {
+            fila(ui, "Se aplica al reiniciar el Modo Switch", if cfg!(windows) { "Vuelve a abrir Big Picture con estos ajustes." } else { "Reiniciar cierra Steam y el juego abierto." }, |ui| {
                 if boton(ui, "Reiniciar Modo Switch", true).clicked() {
                     if e.transmitiendo || e.steam {
                         self.confirmar = Some(Confirmar::ReiniciarModo);
@@ -818,7 +868,7 @@ impl App {
 
     fn s_fps(&mut self, ui: &mut Ui, e: &Estado) {
         let ctx = ui.ctx().clone();
-        titulo(ui, "Contador de FPS", "Se dibuja dentro del juego, así que se ve en la Switch.");
+        titulo(ui, "Contador de FPS", if e.mangohud { "Se dibuja dentro del juego, así que se ve en la Switch." } else { "Usa el monitor de rendimiento de Steam, dentro del juego: los datos son aproximados." });
         grupo(ui, "", |ui| {
             let mut on = e.fps_on;
             fila(ui, "Mostrar ahora", "En la Switch: − y + juntos, rápido, lo prenden y apagan.", |ui| {
@@ -872,7 +922,7 @@ impl App {
         titulo(ui, "Al desconectar la Switch", "Para que el juego no quede abierto en la PC sin que lo veas.");
         grupo(ui, "", |ui| {
             let mut on = self.aj.cerrar_al_salir;
-            fila(ui, "Cerrar el juego si la Switch se desconecta", "Pasa al cerrar NSteamLink, al suspender la Switch o si se corta el WiFi.", |ui| {
+            fila(ui, "Cerrar el juego si la Switch se desconecta", "Pasa al cerrar Caldera, al suspender la Switch o si se corta el WiFi.", |ui| {
                 interruptor(ui, &mut on);
             });
             self.aj.cerrar_al_salir = on;
@@ -895,16 +945,16 @@ impl App {
             let mut on = e.wowlan == Some(true);
             fila(
                 ui,
-                "Despertar por WiFi",
+                "Despertar desde la Switch",
                 match e.wowlan {
-                    None => "Tu conexión no es WiFi o no se pudo leer. Por cable, activalo en la BIOS (Wake on LAN).",
-                    _ => "La Switch manda un \"paquete mágico\" y la tarjeta WiFi despierta la PC. Funciona con la PC suspendida, no apagada.",
+                    None => if cfg!(windows) { "Tu adaptador de red no puede despertar la PC, o hay que activarlo en la BIOS (Wake on LAN)." } else { "Tu conexión no es WiFi o no se pudo leer. Por cable, activalo en la BIOS (Wake on LAN)." },
+                    _ => "La Switch manda un \"paquete mágico\" y la tarjeta de red despierta la PC. Funciona con la PC suspendida, no apagada.",
                 },
                 |ui| {
                     ui.add_enabled_ui(e.wowlan.is_some(), |ui| {
                         if interruptor(ui, &mut on).changed() {
                             let red = e.red.clone();
-                            self.hacer(&ctx, "Cambiando…", move || sistema::wowlan_activar(&red, on));
+                            self.hacer(&ctx, "Cambiando…", move || plataforma::wowlan_activar(&red, on));
                         }
                     });
                 },
@@ -931,15 +981,15 @@ impl App {
 
     fn s_switch(&mut self, ui: &mut Ui, sw: &Switch, local: Option<&Local>, ocupado: Option<&str>) {
         let ctx = ui.ctx().clone();
-        titulo(ui, "Caldera en la Switch", "Conectá la Switch por USB y abrí el modo MTP (en DBI). Se detecta sola.");
+        titulo(ui, "Caldera en la Switch", if cfg!(windows) { "Poné la microSD de la Switch en la PC: se detecta sola. Por USB, copiá el archivo a mano." } else { "Conectá la Switch por USB y abrí el modo MTP (en DBI). Se detecta sola." });
         grupo(ui, "", |ui| {
             let (ok, t, d) = match (&sw.sd, local) {
-                (None, _) => (None, "Switch no conectada".to_string(), "Cable USB + DBI → \"Run MTP responder\".".to_string()),
+                (None, _) => (None, "Switch no conectada".to_string(), if cfg!(windows) { "Poné su microSD en un lector. O por USB con DBI: copiá el archivo a switch/caldera/.".to_string() } else { "Cable USB + DBI → \"Run MTP responder\".".to_string() }),
                 (Some(_), None) => (Some(false), "Switch conectada".into(), "No encuentro el archivo de Caldera en la PC para mandar.".into()),
                 (Some(_), Some(l)) => match &sw.en_sd {
                     EnSd::Version(s) if *s == l.sha => (Some(true), "Caldera al día".into(), "La Switch tiene la misma versión que la PC.".into()),
-                    EnSd::NoInstalada => (Some(false), "Caldera no está instalada".into(), "Se instala en switch/nsteamlink/.".into()),
-                    EnSd::SinMarca => (Some(false), "Hay otra versión en la Switch".into(), "Puede ser la oficial de NSteamLink o una vieja de Caldera.".into()),
+                    EnSd::NoInstalada => (Some(false), "Caldera no está instalada".into(), "Se instala en switch/caldera/.".into()),
+                    EnSd::SinMarca => (Some(false), "Hay otra versión en la Switch".into(), "Se copió a mano: no sé cuál es.".into()),
                     _ => (Some(false), "Hay una versión nueva".into(), "La Switch tiene una versión anterior.".into()),
                 },
             };
@@ -960,6 +1010,11 @@ impl App {
                         self.hacer(&ctx, "Enviando Caldera a la Switch…", move || switch::enviar(&sd, &l));
                     }
                 });
+                if let Some(d) = local.and_then(|l| l.ruta.parent())
+                    && boton(ui, "Mostrar el archivo", false).clicked()
+                {
+                    plataforma::abrir(d);
+                }
                 if boton(ui, "Buscar de nuevo", false).clicked() {
                     self.refrescar.store(true, Ordering::Relaxed);
                 }
@@ -984,27 +1039,36 @@ impl App {
         grupo(ui, "Ayudante", |ui| {
             if chequeo(
                 ui,
-                Some(e.ayudante_unidad && e.ayudante_responde),
+                Some(e.ayudante_instalado && e.ayudante_responde && !e.ayudante_viejo),
                 "Ayudante de la PC",
-                if !e.ayudante_unidad { "No está instalado. Lo usa la Switch para ver tus juegos, instalar, suspender y cerrar juegos." } else if !e.ayudante_responde { "Está instalado pero no responde." } else { "Responde en el puerto 8796." },
-                Some(if e.ayudante_unidad { "Reiniciar" } else { "Instalar" }),
-            ) {
-                if e.ayudante_unidad {
-                    self.hacer(&ctx, "Reiniciando el ayudante…", sistema::reiniciar_ayudante);
+                if !e.ayudante_instalado {
+                    "No está instalado. Lo usa la Switch para ver tus juegos, abrir Steam, suspender y cerrar juegos."
+                } else if !e.ayudante_responde {
+                    "Está instalado pero no responde."
+                } else if e.ayudante_viejo {
+                    "Es de otra versión. Actualizalo con la de esta ventana."
                 } else {
-                    self.hacer(&ctx, "Instalando el ayudante…", sistema::instalar_ayudante);
+                    "Responde en el puerto 8796."
+                },
+                Some(if !e.ayudante_instalado { "Instalar" } else if e.ayudante_viejo { "Actualizar" } else { "Reiniciar" }),
+            ) {
+                if e.ayudante_instalado && !e.ayudante_viejo {
+                    self.hacer(&ctx, "Reiniciando el ayudante…", plataforma::reiniciar_ayudante);
+                } else {
+                    self.hacer(&ctx, "Instalando el ayudante…", plataforma::instalar);
                 }
             }
-            if e.ayudante_unidad
+            if e.ayudante_instalado
                 && chequeo(ui, Some(e.ayudante_auto), "Arranca solo al iniciar sesión", "Si no, la Switch no ve tus juegos hasta que lo enciendas.", Some("Activar"))
             {
-                self.hacer(&ctx, "Activando…", || sistema::ayudante_al_iniciar(true));
-            }
-            if chequeo(ui, Some(e.modo_switch_script), "Scripts del Modo Switch", "modo-switch y modo-normal en ~/.local/bin.", Some("Instalar")) {
-                self.hacer(&ctx, "Instalando…", sistema::instalar_ayudante);
+                self.hacer(&ctx, "Activando…", || plataforma::ayudante_al_iniciar(true));
             }
         });
         grupo(ui, "Steam", |ui| {
+            if !e.hay_steam {
+                chequeo(ui, Some(false), "Steam", "No encuentro Steam en esta PC. Instalalo e iniciá sesión una vez.", None);
+                return;
+            }
             if chequeo(
                 ui,
                 Some(e.cdp_flag),
@@ -1012,7 +1076,7 @@ impl App {
                 "Hace falta para ver la biblioteca, abrir instalaciones y cerrar juegos.",
                 Some("Activar"),
             ) {
-                self.hacer(&ctx, "Activando…", sistema::activar_cdp);
+                self.hacer(&ctx, "Activando…", plataforma::activar_cdp);
             }
             if e.steam {
                 chequeo(
@@ -1023,31 +1087,39 @@ impl App {
                     None,
                 );
             }
-            chequeo(ui, Some(e.gamescope), "gamescope instalado", if e.gamescope { "Crea la pantalla virtual del Modo Switch." } else { "Instalalo con: sudo dnf install gamescope" }, None);
-            chequeo(ui, Some(e.mangohud), "MangoHud instalado", if e.mangohud { "Dibuja el contador de FPS." } else { "Instalalo con: sudo dnf install mangohud" }, None);
+            if cfg!(not(windows)) {
+                chequeo(ui, Some(e.gamescope), "gamescope", if e.gamescope { "Crea la pantalla virtual del Modo Switch." } else { "Hace falta: instalá el paquete gamescope de tu distribución." }, None);
+                chequeo(ui, if e.mangohud { Some(true) } else { None }, "MangoHud (opcional)", if e.mangohud { "Dibuja el contador de FPS." } else { "Sin él, el contador de FPS es el de Steam." }, None);
+            }
         });
         grupo(ui, "Red", |ui| {
             if chequeo(
                 ui,
                 e.wowlan,
-                "Despertar por WiFi",
+                "Despertar desde la Switch",
                 match e.wowlan {
                     Some(true) => "Activado.",
                     Some(false) => "Apagado: la Switch no podrá despertar la PC suspendida.",
-                    None => "No aplica (no estás por WiFi).",
+                    None => "No aplica con esta conexión.",
                 },
                 Some("Activar"),
             ) {
                 let red = e.red.clone();
-                self.hacer(&ctx, "Activando…", move || sistema::wowlan_activar(&red, true));
+                self.hacer(&ctx, "Activando…", move || plataforma::wowlan_activar(&red, true));
             }
-            chequeo(
+            if chequeo(
                 ui,
                 e.cortafuegos_ok,
                 "Cortafuegos",
-                if e.cortafuegos_ok == Some(false) { "Bloquea el puerto 8796. Abrilo con: sudo firewall-cmd --permanent --add-port=8796/tcp && sudo firewall-cmd --reload" } else { "El puerto 8796 está abierto." },
-                None,
-            );
+                match e.cortafuegos_ok {
+                    Some(true) => "Deja pasar a la Switch.",
+                    Some(false) => "Bloquea el puerto 8796: la Switch no ve la PC.",
+                    None => "No pude revisarlo. Si la Switch no ve la PC, abrí el puerto 8796 TCP.",
+                },
+                Some("Abrir puerto"),
+            ) {
+                self.hacer(&ctx, "Abriendo el puerto…", plataforma::cortafuegos_abrir);
+            }
         });
         if let (Some(_), Some(l)) = (&sw.sd, local) {
             grupo(ui, "Switch", |ui| {
@@ -1069,23 +1141,14 @@ impl App {
         titulo(ui, "Registro", "Lo último que pasó, por si algo falla.");
         let mut i = self.registro;
         ui.horizontal(|ui| {
-            segmentos(ui, "reg", &["Ayudante", "Modo Switch", "Transmisión"], &mut i);
+            segmentos(ui, "reg", &["Ayudante", if cfg!(windows) { "Steam" } else { "Modo Switch" }, "Transmisión"], &mut i);
             ui.add_space(8.0);
             if boton(ui, "Abrir carpeta", false).clicked() {
-                let _ = std::process::Command::new("xdg-open").arg(sistema::home().join(".local/state")).spawn();
+                plataforma::abrir(&plataforma::dir_estado());
             }
         });
         self.registro = i;
-        let h = sistema::home();
-        let texto = match i {
-            0 => sistema::ultimas_lineas(&h.join(".local/state/caldera-ayudante.log"), 200, None),
-            1 => sistema::ultimas_lineas(&h.join(".local/state/modo-switch.log"), 200, Some(&["==", "error", "Error", "fatal", "gamescope] [", "pipewire"])),
-            _ => sistema::ultimas_lineas(
-                &h.join(".local/share/Steam/logs/streaming_log.txt"),
-                200,
-                Some(&[">>>", "Streaming started", "focus changed", "Stopped", "bitrate", "Bitrate"]),
-            ),
-        };
+        let texto = sistema::registro(i);
         ui.add_space(8.0);
         egui::Frame::new().fill(hex_oscuro()).corner_radius(14).inner_margin(14).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1103,10 +1166,10 @@ impl App {
         let (t, d, b) = match c {
             Confirmar::ReiniciarModo => (
                 "¿Reiniciar el Modo Switch?",
-                if e.transmitiendo { "Estás jugando en la Switch: se cierra Steam y el juego." } else { "Se cierra Steam (y el juego si hay uno abierto) y se abre en la pantalla virtual." },
+                if cfg!(windows) { "Se vuelve a abrir Big Picture en esta PC." } else if e.transmitiendo { "Estás jugando en la Switch: se cierra Steam y el juego." } else { "Se cierra Steam (y el juego si hay uno abierto) y se abre en la pantalla virtual." },
                 "Reiniciar",
             ),
-            Confirmar::ModoNormal => ("¿Volver a Steam normal?", "Se cierra el Modo Switch y Steam se abre en el escritorio.", "Volver"),
+            Confirmar::ModoNormal => ("¿Volver a Steam normal?", if cfg!(windows) { "Sale de Big Picture." } else { "Se cierra el Modo Switch y Steam se abre en el escritorio." }, "Volver"),
             Confirmar::Suspender => ("¿Suspender la PC?", "Podés despertarla desde la Switch tocando un juego.", "Suspender"),
         };
         let mut cerrar = false;

@@ -1,8 +1,9 @@
-//! ~/.config/caldera/ajustes.json: lo leen el ayudante (caldera/ayudante.py),
-//! modo-switch y, por /api/settings, la Switch. Todo es opcional: sin archivo,
-//! cada parte usa sus valores de fábrica.
+//! ajustes.json: lo comparten la ventana, el ayudante y el Modo Switch; por
+//! /api/settings y /api/config también la Switch. Sin archivo, valores de fábrica.
+//! Las claves que no conocemos se conservan al guardar.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -12,11 +13,17 @@ pub struct Pantalla {
     pub alto: u32,
     pub hz: u32,
     pub gpu: String,
+    /// Linux: la pantalla del Modo Switch en una ventana del monitor, para ver qué pasa.
+    pub visible: bool,
+    /// Windows: usar un monitor virtual como principal mientras se juega (experimental).
+    pub monitor_virtual: bool,
+    #[serde(flatten)]
+    pub otros: Map<String, Value>,
 }
 
 impl Default for Pantalla {
     fn default() -> Self {
-        Self { ancho: 1280, alto: 720, hz: 60, gpu: "nvidia".into() }
+        Self { ancho: 1280, alto: 720, hz: 60, gpu: "nvidia".into(), visible: false, monitor_virtual: false, otros: Map::new() }
     }
 }
 
@@ -68,6 +75,12 @@ pub struct Ajustes {
     pub pantalla: Pantalla,
     pub fps: Fps,
     pub auto_enviar: bool,
+    /// Preparar Steam solo cuando se abre Caldera en la Switch.
+    pub auto_modo_switch: bool,
+    pub montar_discos: bool,
+    pub saltar_shaders: bool,
+    #[serde(flatten)]
+    pub otros: Map<String, Value>,
 }
 
 impl Default for Ajustes {
@@ -85,6 +98,10 @@ impl Default for Ajustes {
             pantalla: Pantalla::default(),
             fps: Fps::default(),
             auto_enviar: true,
+            auto_modo_switch: true,
+            montar_discos: true,
+            saltar_shaders: true,
+            otros: Map::new(),
         }
     }
 }
@@ -140,7 +157,7 @@ pub const PERFILES: [Perfil; 4] = [
 
 impl Ajustes {
     pub fn ruta() -> PathBuf {
-        crate::sistema::home().join(".config/caldera/ajustes.json")
+        crate::plataforma::dir_config().join("ajustes.json")
     }
 
     pub fn cargar() -> Self {

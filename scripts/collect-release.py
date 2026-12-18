@@ -47,7 +47,7 @@ def collect(build, output):
         stage = Path(temp)
         shutil.copyfile(
             build / "app/nsteamlink.nro",
-            stage / f'NSteamLink-{identity["display_version"]}.nro',
+            stage / 'caldera.nro',
         )
         shutil.copyfile(
             build / "generated/build_identity.json", stage / "build_identity.json"

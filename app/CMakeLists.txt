@@ -247,9 +247,9 @@ if(NSL_PLATFORM STREQUAL "switch")
             "${CMAKE_SOURCE_DIR}/packaging/switch/application.json"
             "${CMAKE_SOURCE_DIR}/assets/branding/icon.jpg" VERBATIM)
     target_sources(nsl_platform PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shortcut_template.c")
-    set(NSL_NACP_NAME "NSteamLink")
+    set(NSL_NACP_NAME "Caldera")
     if(NSL_TEST_FORCE_1080)
-        set(NSL_NACP_NAME "NSteamLink 1080p Test")
+        set(NSL_NACP_NAME "Caldera 1080p Test")
     endif()
     add_custom_command(OUTPUT "${NSL_NACP}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/switch-metadata.py"

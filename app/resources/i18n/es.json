@@ -143,7 +143,7 @@
   "SHORTCUT_CLEANUP_FAILED": "Quedó a medias. Bórralo en Ajustes de la consola.",
   "SHORTCUT_NRO_REQUIRED": "No se guardó el NRO. Ponlo en esta ruta y reintenta.",
   "SHORTCUT_SWITCH_ONLY": "Agrega el acceso desde tu Switch.",
-  "UPDATE_QUESTION": "¿Actualizar NSteamLink?",
+  "UPDATE_QUESTION": "¿Actualizar Caldera?",
   "UPDATE_DESCRIPTION": "Está la versión %s.\nTienes la versión %s.",
   "UPDATE_RESTART": "La app se cierra al actualizar;\nluego ábrela otra vez.",
   "UPDATE_INSTALL": "Actualizar",

@@ -76,7 +76,7 @@ static bool prepare_nro(void) {
         return true;
     }
     if ((mkdir("sdmc:/switch", 0777) && errno != EEXIST) ||
-        (mkdir("sdmc:/switch/nsteamlink", 0777) && errno != EEXIST)) {
+        (mkdir("sdmc:/switch/caldera", 0777) && errno != EEXIST)) {
         fclose(in);
         return false;
     }

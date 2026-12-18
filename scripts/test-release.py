@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
         spec.loader.exec_module(module)
         config = module.loader_config(ROOT)
         for field in ('program_id', 'program_id_range_min', 'program_id_range_max'):
-            self.assertEqual(config[field], '0x01004e534c4b1000')
+            self.assertEqual(config[field], '0x010043414c441000')
         calls = next(k['value'] for k in config['kernel_capabilities'] if k['type'] == 'syscalls')
         self.assertEqual(calls['svcSetProcessMemoryPermission'], '0x73')
         self.assertEqual(calls['svcMapProcessCodeMemory'], '0x77')

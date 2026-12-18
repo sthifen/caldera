@@ -3,6 +3,7 @@
 #include "diagnostic_log.h"
 #include "dns_policy.h"
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <libavutil/cpu.h>
 #include <stdatomic.h>
@@ -16,6 +17,53 @@
 static bool sockets, fonts;
 static atomic_bool docked;
 static int log_fd = -1;
+#define DATA_DIR "sdmc:/switch/caldera"
+#define NSTEAMLINK_DIR "sdmc:/switch/nsteamlink"
+
+static bool copy_file(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb");
+    if (!in)
+        return false;
+    FILE *out = fopen(to, "wb");
+    char buffer[4096];
+    size_t n;
+    bool ok = out != NULL;
+    while (ok && (n = fread(buffer, 1, sizeof(buffer), in)) > 0)
+        ok = fwrite(buffer, 1, n, out) == n;
+    ok = ok && !ferror(in);
+    fclose(in);
+    if (out && fclose(out))
+        ok = false;
+    if (!ok)
+        unlink(to);
+    return ok;
+}
+
+/* Primera vez: trae de NSteamLink las PCs emparejadas y los ajustes, sin tocar los suyos.
+ * profile.bin va al final: si algo se corta, se intenta de nuevo la próxima vez. */
+static void import_nsteamlink(void) {
+    struct stat st;
+    if (!stat(DATA_DIR "/profile.bin", &st) || stat(NSTEAMLINK_DIR "/profile.bin", &st))
+        return;
+    DIR *dir = opendir(NSTEAMLINK_DIR);
+    if (!dir)
+        return;
+    const struct dirent *e;
+    while ((e = readdir(dir))) {
+        const char *dot = strrchr(e->d_name, '.');
+        bool key = !strncmp(e->d_name, "key-", 4) && dot && !strcmp(dot, ".txt");
+        bool conf = dot && !strcmp(dot, ".conf");
+        if (!key && !conf && strcmp(e->d_name, "streaming_settings.bin"))
+            continue;
+        char from[512], to[512];
+        if (snprintf(from, sizeof(from), NSTEAMLINK_DIR "/%s", e->d_name) < (int)sizeof(from) &&
+            snprintf(to, sizeof(to), DATA_DIR "/%s", e->d_name) < (int)sizeof(to))
+            copy_file(from, to);
+    }
+    closedir(dir);
+    copy_file(NSTEAMLINK_DIR "/profile.bin", DATA_DIR "/profile.bin");
+}
+
 bool sl_system_init(void) {
     atomic_store(&docked, appletGetOperationMode() == AppletOperationMode_Console);
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -40,7 +88,8 @@ bool sl_system_init(void) {
         fonts = sockets = false;
         return false;
     }
-    mkdir("sdmc:/switch/nsteamlink", 0777);
+    mkdir(DATA_DIR, 0777);
+    import_nsteamlink();
 #if NSL_DIAGNOSTICS
     if (__nxlink_host.s_addr) {
         log_fd = nxlinkConnectToHost(false, false);
@@ -79,7 +128,7 @@ bool sl_system_random(void *data, size_t size) {
     return true;
 }
 const char *sl_system_data_dir(void) {
-    return "sdmc:/switch/nsteamlink";
+    return DATA_DIR;
 }
 const void *sl_system_font(int index, size_t *size, const char **path) {
     *path = NULL;

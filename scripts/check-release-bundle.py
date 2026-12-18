@@ -19,7 +19,7 @@ def check(bundle):
     report = json.loads((bundle / "diagnostic_exclusion.json").read_text())
     if identity["dirty"] or not re.fullmatch("[0-9a-f]{40}", identity["commit"]):
         raise ValueError("Bundle requires clean source identity")
-    name = f'NSteamLink-{identity["display_version"]}.nro'
+    name = 'caldera.nro'
     required = {
         name,
         "build_identity.json",

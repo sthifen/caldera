@@ -1,97 +1,60 @@
-<p align="center">
-  <img src="assets/branding/icon.jpg" alt="NSteamLink" width="112" height="112">
-</p>
+<p align="center"><img src="assets/branding/icon.jpg" alt="Caldera" width="112"></p>
 
-# NSteamLink
+# Caldera
 
-**Play your PC's Steam games on your Switch.**
+**Your PC's Steam games on your Switch, without getting up.**
 
-NSteamLink is a Steam Remote Play client for Nintendo Switch homebrew.
-Your PC runs the game; your Switch receives video and audio and sends your controls back.
-Pick up your Joy-Con, choose a PC, and return to your last game.
+Open Caldera on the Switch, browse your library, tap a game, and the PC does the rest.
+Based on [NSteamLink](https://github.com/kxn/nsteamlink). The apps are in Spanish for now. [Español](README.md)
 
-[Download](https://github.com/kxn/nsteamlink/releases/latest) · [简体中文](README.md) · [Report an issue](https://github.com/kxn/nsteamlink/issues)
+It has two parts: the **Switch app** (`caldera.nro`) and **Caldera for PC** (Linux and Windows), a helper
+that opens Steam by itself plus a window to configure and repair things.
 
-![Recent games on the English home screen](docs/images/home-en.jpg)
+## Linux and Windows
 
-## Features
+| | Linux | Windows |
+|---|---|---|
+| Library, install, close games, suspend, menus | ✔ | ✔ |
+| Gets Steam ready by itself | ✔ | ✔ |
+| Game stays off the PC monitor | ✔ (gamescope) | Only with a virtual display (experimental) |
+| FPS counter | MangoHud, or Steam's | Steam's |
+| Stays awake with the lid closed | ✔ | Change it in power options |
+| Send the app to the Switch | USB (MTP) | microSD in the PC, or copy it by hand |
 
-- **Pair once, connect again** — background PC discovery, with pairing and recent games saved per PC.
-- **Launch recent games** — browse game artwork and select a card to request game launch and streaming.
-- **Handheld navigation** — use sticks, the D-pad or touch, with smooth horizontal card scrolling.
-- **Full-screen play** — Joy-Con rumble and an on-demand menu that stays out of the way.
-- **Gyro input** — send Switch motion sensors to Steam Input. Configure gyro as a mouse in Steam's desktop controller layout to move the pointer by rotating the Switch.
-- **End games remotely** — disconnect while leaving the game running, or ask the PC to quit it.
-- **Make it yours** — English and Chinese, picture preferences and UI sounds.
-- **Launch from HOME** — add a shortcut from the app's options.
-- **Stay up to date** — on start, the app offers new releases and installs the NRO for you.
+> Used daily on Fedora with GNOME and NVIDIA. The Windows build is new: its tests pass under Wine, but it has
+> not been tried on a real Windows PC yet. Steam as a Flatpak is untested too.
 
-## Get started
+## Install
 
-You need a homebrew-capable Switch and a PC with **Steam Remote Play** enabled.
-Connect both devices to the same local network. Keep the PC on with Steam running.
+You need a homebrew-capable Switch, and Steam with **Remote Play** enabled on a PC on the same network.
 
-1. Download the `.nro` file from [Releases](https://github.com/kxn/nsteamlink/releases/latest).
-2. Save it as `switch/nsteamlink/nsteamlink.nro` on your SD card.
-3. Open hbmenu from Album and run NSteamLink. Press **A to add a HOME Menu shortcut** and confirm, then return and launch it from HOME. Alternatively, **hold R while launching a game** and open NSteamLink from full-memory hbmenu.
-4. Select your PC, enter the pairing code shown on your Switch into Steam on the PC, and follow the prompts.
+1. **PC.** Download and extract the package for your system.
+   - **Linux:** install `gamescope` (and optionally `mangohud`), then run `./caldera instalar`. Requires systemd.
+   - **Windows:** open `caldera.exe` → **Problemas** → **Instalar**.
 
-**Album applet mode supports shortcut installation, but cannot stream.** Press A to install or B to return. Installing the shortcut requires no game card; your CFW must support installing and launching homebrew applications.
+   Restart Steam once afterwards.
+2. **Switch.** Copy `caldera.nro` to `switch/caldera/caldera.nro` on the microSD card.
+3. **First run.** Open Caldera from hbmenu and accept adding it to the HOME Menu (it cannot stream from the Album).
+   Pick your PC and type the code shown on the Switch into Steam. PCs paired with NSteamLink are imported.
 
-Use **Y to open Steam** on your first visit. Games played during streaming appear in your recent games for direct launch next time.
+## Security
 
-![Connecting with the selected game’s artwork as the background](docs/images/game-launch.jpg)
+- The helper listens on port **8796** and only answers the local network. **It has no password**: anyone on your
+  network can see your library, close games or suspend the PC. Use it on networks you trust.
+- It enables Steam's debugging channel (`.cef-enable-remote-debugging`), which only listens on the PC itself but is
+  open to any program running there. Delete that file from the Steam folder to turn it off.
 
-## Controls
+`caldera desinstalar` removes everything except your settings.
 
-| Action | Control |
-|---|---|
-| Select a game | Left/right on a stick or D-pad; swipe cards on the touchscreen |
-| Switch PCs | L / R, with hints shown when multiple PCs are available |
-| Launch the selected game / confirm | A |
-| Open Steam | Y |
-| Settings | X |
-| Back / exit | B |
-| Open the streaming menu | Hold **− and + together for 0.8 seconds** |
-| Send Steam Guide during streaming | Short-press Capture; disable under Settings → Application → Steam Guide key |
+## Build
 
-The home screen and menus also support touch. **Disconnect** leaves the PC game running.
-**End game and disconnect** asks the host to quit the game, then disconnects. The streaming menu only offers Resume, End game and disconnect, and Disconnect; settings are available from the home screen.
-
-Gyro actions follow the Steam Input layout on your PC. Desktop mouse control has been
-verified on hardware. Games need their own controller layouts; in-game behavior and
-compatibility have not yet been verified.
-
-Open **Settings → Video & audio → Resolution** to choose Auto, 720p or 1080p.
-Auto selects 720p in handheld mode and 1080p when docked at each connection, targeting up to 60 fps.
-Changes apply on the next connection. Forced 1080p also works in handheld mode: the full video is
-received and decoded at 1080p, then scaled to the 720p panel. Docking changes local output dimensions;
-reconnect to select a new stream resolution. Host encoding settings and network conditions can limit
-the actual video dimensions and frame rate.
-
-## Add a HOME Menu shortcut
-
-Open **X Settings → Application → Add to HOME Menu** and confirm. No key file needs to be supplied manually.
-Your CFW must support homebrew application installation and launch.
-
-The shortcut opens `switch/nsteamlink/nsteamlink.nro` on your SD card. Keep that file in place.
-To update, accept the update offered on start, or replace the file with the new NRO;
-you do not need to install the shortcut again. Turn the check off in **X Settings → Application**.
-
-![NSteamLink shortcut on the Switch HOME Menu](docs/images/home-menu-shortcut.jpg)
-
-## Help and development
-
-[Report an issue](https://github.com/kxn/nsteamlink/issues) with the version shown at the top right,
-steps to reproduce, and a screenshot or error message.
-
-For implementation details and source builds, see the [technical and development guide](docs/TECHNICAL.md) (Chinese).
+```sh
+./compilar-switch.sh               # build/caldera.nro (podman or docker)
+cd pc && cargo build --release     # target/release/caldera
+```
 
 ## Credits and license
 
-Special thanks to **Sven** from our community group for providing an original-model Nintendo Switch for development and testing.
-
-Built with open-source projects including IHSlib, FFmpeg, SDL, libnx, devkitPro and nx-hbloader.
-NSteamLink is distributed under [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html); third-party components retain their own licenses.
-
-This is an unofficial community client and is not affiliated with Valve or Nintendo.
+Caldera is derived from [NSteamLink](https://github.com/kxn/nsteamlink) by kxn and contributors: the whole Remote
+Play client is their work, and their history is in this repo. [GPLv3](LICENSE); third-party components keep their
+own licenses. Unofficial project, not affiliated with Valve or Nintendo.

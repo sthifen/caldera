@@ -24,7 +24,7 @@ def check_nro(path, identity, icon):
     require(data[asset + io:asset + io + size] == icon.read_bytes(), 'Wrong embedded launcher icon')
     require(ns == 0x4000 and asset + no + ns <= len(data), 'Invalid embedded NACP')
     nacp = data[asset + no:asset + no + ns]
-    require(nacp[:0x200].split(b'\0')[0] == b'NSteamLink', 'Wrong application name')
+    require(nacp[:0x200].split(b'\0')[0] == b'Caldera', 'Wrong application name')
     require(nacp[0x3060:0x3070].split(b'\0')[0].decode() == identity['display_version'], 'NACP/UI version mismatch')
     require(identity['display_version'].encode() in data[:asset], 'Application identity missing from executable')
 

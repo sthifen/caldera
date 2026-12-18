@@ -193,7 +193,7 @@ int main(void) {
     }
     /* Same NRO, different hosts: only our HOME application may terminate its host.
      * In particular, a game used for title takeover is also a full application. */
-    const u64 ids[] = {UINT64_C(0x01004e534c4b1000), UINT64_C(0x01004e534c4b0000),
+    const u64 ids[] = {UINT64_C(0x010043414c441000), UINT64_C(0x01004e534c4b0000),
                        UINT64_C(0x010000000000100d), UINT64_C(0x0100123456780000), 0};
     for (int app = AppletType_Application; app <= AppletType_SystemApplication; ++app)
         for (unsigned id = 0; id < sizeof(ids) / sizeof(ids[0]); ++id)
