@@ -79,6 +79,58 @@ int sl_ui_game_count(const sl_ui_model *m) {
         ++n;
     return n;
 }
+bool sl_ui_caldera(const sl_ui_model *m) {
+    if (m->page != SL_HOME || sl_ui_adding_host(m) || !m->caldera || !m->caldera->count)
+        return false;
+    int i = m->store.registry.selected;
+    if (i < 0 || i >= m->store.registry.count)
+        return false;
+    const sl_host *h = &m->store.registry.hosts[i];
+    return h->paired && h->id == m->caldera->host_id;
+}
+/* Inicio: instalados (ya vienen por última vez jugado). Biblioteca: todos. */
+int sl_ui_caldera_view(const sl_ui_model *m, int *out, int capacity) {
+    if (!m->caldera)
+        return 0;
+    int n = 0;
+    for (int i = 0; i < m->caldera->count && n < capacity; ++i)
+        if (m->caldera_tab == 1 || m->caldera->games[i].installed)
+            out[n++] = i;
+    return n;
+}
+const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *m) {
+    int view[SL_CALDERA_MAX];
+    int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
+    if (!n)
+        return NULL;
+    int sel = m->caldera_sel < 0 ? 0 : m->caldera_sel >= n ? n - 1 : m->caldera_sel;
+    return &m->caldera->games[view[sel]];
+}
+static int caldera_count(const sl_ui_model *m) {
+    int view[SL_CALDERA_MAX];
+    return sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
+}
+static void caldera_select(sl_ui_model *m, int index) {
+    int n = caldera_count(m);
+    if (!n)
+        return;
+    if (index < 0)
+        index = 0;
+    if (index >= n)
+        index = n - 1;
+    if (index != m->caldera_sel)
+        m->caldera_sel_at = m->now;
+    m->caldera_sel = index;
+    m->focus = SL_CALDERA_CARD_ID + index;
+    /* La tarjeta elegida es más ancha: que quepa entera en la fila. */
+    float left = index * SL_CALDERA_STEP, right = left + SL_CALDERA_SEL_W;
+    float limit = fmaxf(0.f, (float)((n - 1) * SL_CALDERA_STEP + SL_CALDERA_SEL_W) - SL_CALDERA_ROW_W);
+    if (left - SL_CALDERA_STEP < m->caldera_target)
+        m->caldera_target = left - SL_CALDERA_STEP;
+    if (right + SL_CALDERA_STEP > m->caldera_target + SL_CALDERA_ROW_W)
+        m->caldera_target = right + SL_CALDERA_STEP - SL_CALDERA_ROW_W;
+    m->caldera_target = fmaxf(0.f, fminf(limit, m->caldera_target));
+}
 float sl_ui_scroll_limit(const sl_ui_model *m) {
     int width = sl_ui_game_count(m) * SL_CARD_STEP - (SL_CARD_STEP - SL_CARD_WIDTH);
     return width > SL_GAMES_WIDTH ? (float)(width - SL_GAMES_WIDTH) : 0.f;
@@ -187,6 +239,11 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
         if (fabsf(m->games_target - m->games_scroll) < .25f)
             m->games_scroll = m->games_target;
     }
+    if (m->page == SL_HOME) {
+        m->caldera_scroll += (m->caldera_target - m->caldera_scroll) * (1.f - expf(-dt / 70.f));
+        if (fabsf(m->caldera_target - m->caldera_scroll) < .25f)
+            m->caldera_scroll = m->caldera_target;
+    }
     if (m->leaving && now >= m->leave_at + 160)
         back_now(m);
     /* Offer a found update once, when nothing else is in progress. */
@@ -219,7 +276,7 @@ static void emit(sl_ui_model *m, sl_command_type type) {
     m->command.update_check = m->update_check;
     m->command.guide_key = m->guide_key;
 }
-static void start(sl_ui_model *m, int game, bool test_only) {
+static void start_id(sl_ui_model *m, int game, uint64_t game_id, bool test_only) {
     sl_host *h = selected(m);
     if (!h || !sl_host_online(h, m->now))
         return;
@@ -235,13 +292,32 @@ static void start(sl_ui_model *m, int game, bool test_only) {
     m->intent.host = *h;
     m->intent.generation = m->generation;
     m->intent.test_only = test_only;
-    if (game >= 0 && game < SL_RECENT_LIMIT && h->paired)
+    if (game_id && h->paired)
+        m->intent.game_id = game_id;
+    else if (game >= 0 && game < SL_RECENT_LIMIT && h->paired)
         m->intent.game_id = h->games[game].id;
     m->depth = 0;
     m->input[0] = 0;
     m->pairing_code[0] = 0;
     page(m, SL_CONNECTING);
     emit(m, SL_CMD_STREAM);
+}
+static void start(sl_ui_model *m, int game, bool test_only) {
+    start_id(m, game, 0, test_only);
+}
+/* A en una tarjeta: jugar si está instalado; si no, pedir la instalación en la PC
+ * y abrir Big Picture para ver el asistente de Steam. */
+static void caldera_play(sl_ui_model *m) {
+    const sl_caldera_game *g = sl_ui_caldera_selected(m);
+    if (!g)
+        return;
+    if (g->installed) {
+        start_id(m, -1, g->appid, false);
+        return;
+    }
+    m->caldera_request = SL_CALDERA_REQ_INSTALL;
+    m->caldera_request_appid = g->appid;
+    start_id(m, -1, 0, false);
 }
 static void move(sl_ui_model *m, sl_action direction) {
     const sl_control *from = NULL;
@@ -277,6 +353,19 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
             m->page == SL_UPDATE_RESULT || m->page == SL_CONNECTING || m->page == SL_SAVING ||
             m->page == SL_PAIRING || m->page == SL_NETWORK_TEST)
             return;
+        if (sl_ui_caldera(m)) {
+            if (a == SL_LEFT || a == SL_RIGHT) {
+                if (m->focus < SL_CALDERA_CARD_ID)
+                    m->focus = SL_CALDERA_CARD_ID + m->caldera_sel;
+                else
+                    caldera_select(m, m->caldera_sel + (a == SL_LEFT ? -1 : 1));
+            } else if (a == SL_UP)
+                m->focus = 60;
+            else
+                m->focus = SL_CALDERA_CARD_ID + m->caldera_sel;
+            sl_ui_layout(m);
+            return;
+        }
         if (m->page == SL_HOME && !sl_ui_adding_host(m)) {
             int count = sl_ui_game_count(m);
             if (count && !m->games_dragging && (a == SL_LEFT || a == SL_RIGHT)) {
@@ -299,6 +388,13 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
         if (m->page == SL_CONNECTING || m->page == SL_SAVING || m->page == SL_PAIRING ||
             m->page == SL_NETWORK_TEST)
             return;
+        if (sl_ui_caldera(m)) {
+            if (m->focus >= SL_CALDERA_CARD_ID || m->focus == 60)
+                caldera_play(m);
+            else
+                sl_ui_activate(m, m->focus);
+            return;
+        }
         sl_host *home_host = selected(m);
         if (m->page == SL_HOME && !sl_ui_adding_host(m) &&
             (!sl_ui_game_count(m) || (home_host && !home_host->paired))) {
@@ -320,8 +416,44 @@ static void action(sl_ui_model *m, sl_action a, int arg) {
     }
     sl_host *h = selected(m);
     switch (a) {
+    case SL_CALDERA_TAB:
+        if (!sl_ui_caldera(m) || arg < 0 || arg > 1)
+            break;
+        if (m->caldera_tab != arg) {
+            m->caldera_tab = arg;
+            m->caldera_sel = 0;
+            m->caldera_target = m->caldera_scroll = 0;
+            m->caldera_sel_at = m->now;
+        }
+        m->focus = SL_CALDERA_CARD_ID;
+        break;
+    case SL_CALDERA_GAME:
+        if (!sl_ui_caldera(m))
+            break;
+        if (arg == m->caldera_sel && m->focus == SL_CALDERA_CARD_ID + arg)
+            caldera_play(m);
+        else
+            caldera_select(m, arg);
+        break;
+    case SL_CALDERA_PLAY:
+        if (sl_ui_caldera(m))
+            caldera_play(m);
+        break;
+    case SL_CALDERA_SUSPEND:
+        if (!sl_ui_caldera(m))
+            break;
+        m->caldera_request = SL_CALDERA_REQ_SUSPEND;
+        m->caldera_request_appid = 0;
+        snprintf(m->caldera_notice, sizeof(m->caldera_notice), "Suspendiendo la PC…");
+        m->caldera_notice_at = m->now;
+        break;
     case SL_PREV_HOST:
     case SL_NEXT_HOST:
+        if (sl_ui_caldera(m)) {
+            sl_ui_action(m, SL_CALDERA_TAB, a == SL_PREV_HOST ? 0 : 1);
+            return;
+        }
+        /* fallthrough */
     case SL_SELECT_HOST:
         if (m->page != SL_HOME)
             break;

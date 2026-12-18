@@ -1,6 +1,7 @@
 #pragma once
 #include "build_identity.h"
 #include "services/auth_store.h"
+#include "services/caldera_library.h"
 #include "services/i18n.h"
 #include "services/network_test.h"
 #include "services/video_settings.h"
@@ -94,7 +95,12 @@ typedef enum sl_action {
     SL_SKIP_UPDATE,
     SL_FINISH_UPDATE,
     SL_RUN_NETWORK_TEST,
-    SL_TEST_DECIDE
+    SL_TEST_DECIDE,
+    /* Caldera */
+    SL_CALDERA_GAME,
+    SL_CALDERA_PLAY,
+    SL_CALDERA_TAB,
+    SL_CALDERA_SUSPEND
 } sl_action;
 typedef enum sl_command_type {
     SL_CMD_NONE,
@@ -221,6 +227,15 @@ typedef struct sl_ui_model {
     char update_version[16];
     char ignored_update_version[16];
     sl_layout layout;
+    /* Caldera: biblioteca del ayudante de la PC (propiedad de la aplicación). */
+    const sl_caldera_library *caldera;
+    int caldera_tab, caldera_sel;
+    float caldera_scroll, caldera_target;
+    uint64_t caldera_sel_at;
+    sl_caldera_request caldera_request; /* Lo consume la aplicación. */
+    uint32_t caldera_request_appid;
+    uint64_t caldera_notice_at;
+    char caldera_notice[96];
 } sl_ui_model;
 void sl_ui_init(sl_ui_model *m, const sl_auth_store *store);
 void sl_ui_layout(sl_ui_model *m);
@@ -244,3 +259,17 @@ bool sl_ui_adding_host(const sl_ui_model *);
 float sl_ui_scroll_limit(const sl_ui_model *);
 void sl_ui_drag_games(sl_ui_model *, float delta);
 void sl_ui_release_games(sl_ui_model *, float velocity);
+
+/* Caldera */
+#define SL_CALDERA_CARD_W    136
+#define SL_CALDERA_CARD_H    204
+#define SL_CALDERA_SEL_W     160
+#define SL_CALDERA_SEL_H     240
+#define SL_CALDERA_STEP      152
+#define SL_CALDERA_LEFT      64
+#define SL_CALDERA_ROW_W     1152
+#define SL_CALDERA_ROW_BOTTOM 650
+#define SL_CALDERA_CARD_ID   1000
+bool sl_ui_caldera(const sl_ui_model *);
+int sl_ui_caldera_view(const sl_ui_model *, int *out, int capacity);
+const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *);

@@ -1,0 +1,371 @@
+#include "caldera.h"
+#include "build_identity.h"
+#include "http_route.h"
+#include "platform/system.h"
+#include <curl/curl.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ART_SLOTS    24
+#define LIST_LIMIT   (256 * 1024)
+#define ART_LIMIT    (512 * 1024)
+#define REFRESH_MS   20000
+#define RETRY_ART_MS 15000
+
+enum art_state { ART_EMPTY, ART_QUEUED, ART_LOADING, ART_READY, ART_FAILED };
+typedef struct art_slot {
+    uint32_t appid;
+    sl_caldera_art kind;
+    enum art_state state;
+    uint64_t touched, retry;
+    sl_artwork_image image;
+} art_slot;
+
+struct sl_caldera {
+    pthread_t worker;
+    pthread_mutex_t lock;
+    pthread_cond_t wake;
+    atomic_bool stop, paused;
+    bool curl_ready;
+    /* Protegido por lock. */
+    char address[64];
+    uint64_t host_id, host_generation, next_refresh, tick;
+    sl_caldera_library *library; /* Última lista; revision 0 si no hay. */
+    art_slot art[ART_SLOTS];
+    struct {
+        sl_caldera_request request;
+        uint32_t appid;
+    } orders[4];
+    int order_count;
+};
+
+typedef struct buffer {
+    sl_caldera *owner;
+    unsigned char *data;
+    size_t size, limit;
+} buffer;
+
+static int progress(void *ctx, curl_off_t t, curl_off_t n, curl_off_t ut, curl_off_t un) {
+    (void)t, (void)n, (void)ut, (void)un;
+    return atomic_load(&((sl_caldera *)ctx)->stop) ? 1 : 0;
+}
+static size_t receive(char *data, size_t size, size_t count, void *ctx) {
+    buffer *b = ctx;
+    if (atomic_load(&b->owner->stop) || (size && count > (b->limit - b->size) / size))
+        return 0;
+    size_t bytes = size * count;
+    unsigned char *next = realloc(b->data, b->size + bytes + 1);
+    if (!next)
+        return 0;
+    b->data = next;
+    memcpy(b->data + b->size, data, bytes);
+    b->size += bytes;
+    b->data[b->size] = 0;
+    return bytes;
+}
+
+/* HTTP plano en la red local: dirección IP directa, sin DNS ni TLS. */
+static bool request(sl_caldera *c, const char *address, const char *path, bool post, size_t limit,
+                    unsigned char **data, size_t *size) {
+    char url[160];
+    snprintf(url, sizeof(url), "http://%s:%d%s", address, SL_CALDERA_PORT, path);
+    CURL *h = curl_easy_init();
+    if (!h)
+        return false;
+    buffer b = {.owner = c, .limit = limit};
+    curl_easy_setopt(h, CURLOPT_URL, url);
+    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, 2500L);
+    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, 8000L);
+    curl_easy_setopt(h, CURLOPT_USERAGENT, "Caldera/" NSL_SEMANTIC_VERSION);
+    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, receive);
+    curl_easy_setopt(h, CURLOPT_WRITEDATA, &b);
+    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, progress);
+    curl_easy_setopt(h, CURLOPT_XFERINFODATA, c);
+    if (post) {
+        curl_easy_setopt(h, CURLOPT_POST, 1L);
+        curl_easy_setopt(h, CURLOPT_POSTFIELDS, "");
+    }
+    CURLcode result = curl_easy_perform(h);
+    long code = 0;
+    curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(h);
+    if (result != CURLE_OK || code != 200) {
+        free(b.data);
+        return false;
+    }
+    if (data) {
+        *data = b.data;
+        *size = b.size;
+    } else
+        free(b.data);
+    return true;
+}
+
+static void refresh_library(sl_caldera *c, const char *address, uint64_t host_id,
+                            uint64_t generation) {
+    unsigned char *data = NULL;
+    size_t size = 0;
+    if (!request(c, address, "/api/library", false, LIST_LIMIT, &data, &size))
+        return;
+    sl_caldera_library *fresh = malloc(sizeof(*fresh));
+    if (fresh) {
+        fresh->count = sl_caldera_parse((const char *)data, size, fresh->games, SL_CALDERA_MAX);
+        fresh->host_id = host_id;
+        pthread_mutex_lock(&c->lock);
+        bool same = c->host_generation == generation;
+        bool changed = c->library->host_id != host_id || c->library->count != fresh->count ||
+                       memcmp(c->library->games, fresh->games,
+                              sizeof(fresh->games[0]) * (size_t)fresh->count);
+        if (same && changed && fresh->count) {
+            fresh->revision = c->library->revision + 1;
+            sl_caldera_library *old = c->library;
+            c->library = fresh;
+            fresh = old;
+        }
+        pthread_mutex_unlock(&c->lock);
+        free(fresh);
+    }
+    free(data);
+}
+
+static void *worker(void *ctx) {
+    sl_caldera *c = ctx;
+    pthread_mutex_lock(&c->lock);
+    while (!atomic_load(&c->stop)) {
+        uint64_t now = sl_system_now();
+        char address[64];
+        snprintf(address, sizeof(address), "%s", c->address);
+        uint64_t host_id = c->host_id, generation = c->host_generation;
+        bool paused = atomic_load(&c->paused);
+        if (!address[0]) {
+            pthread_cond_wait(&c->wake, &c->lock);
+            continue;
+        }
+        /* 1) Órdenes: siempre, aunque esté en pausa (suspender durante el stream). */
+        if (c->order_count) {
+            sl_caldera_request req = c->orders[0].request;
+            uint32_t appid = c->orders[0].appid;
+            memmove(&c->orders[0], &c->orders[1], sizeof(c->orders[0]) * (size_t)--c->order_count);
+            pthread_mutex_unlock(&c->lock);
+            char path[64];
+            if (req == SL_CALDERA_REQ_INSTALL)
+                snprintf(path, sizeof(path), "/api/install/%u", (unsigned)appid);
+            else
+                snprintf(path, sizeof(path), "/api/suspend");
+            request(c, address, path, true, 4096, NULL, NULL);
+            pthread_mutex_lock(&c->lock);
+            continue;
+        }
+        if (paused) {
+            pthread_cond_wait(&c->wake, &c->lock);
+            continue;
+        }
+        /* 2) Lista. */
+        if (now >= c->next_refresh) {
+            c->next_refresh = now + REFRESH_MS;
+            pthread_mutex_unlock(&c->lock);
+            refresh_library(c, address, host_id, generation);
+            pthread_mutex_lock(&c->lock);
+            continue;
+        }
+        /* 3) Arte: el pedido más reciente primero (lo que está en pantalla). */
+        art_slot *next = NULL;
+        for (int i = 0; i < ART_SLOTS; ++i) {
+            art_slot *s = &c->art[i];
+            if (s->state == ART_FAILED && now >= s->retry)
+                s->state = ART_QUEUED;
+            if (s->state == ART_QUEUED && (!next || s->touched > next->touched))
+                next = s;
+        }
+        if (next) {
+            next->state = ART_LOADING;
+            uint32_t appid = next->appid;
+            sl_caldera_art kind = next->kind;
+            pthread_mutex_unlock(&c->lock);
+            char path[64];
+            snprintf(path, sizeof(path), "/art/%u/%s.jpg", (unsigned)appid,
+                     kind == SL_CALDERA_HERO ? "hero" : "cover");
+            unsigned char *data = NULL;
+            size_t size = 0;
+            sl_artwork_image image = {0};
+            bool ok = request(c, address, path, false, ART_LIMIT, &data, &size) &&
+                      sl_artwork_decode(data, size, &image);
+            free(data);
+            pthread_mutex_lock(&c->lock);
+            if (next->state == ART_LOADING && next->appid == appid && next->kind == kind) {
+                if (ok) {
+                    next->image = image;
+                    next->state = ART_READY;
+                } else {
+                    next->state = ART_FAILED;
+                    next->retry = sl_system_now() + RETRY_ART_MS;
+                }
+            } else
+                free(image.pixels);
+            continue;
+        }
+        /* Nada que hacer: dormir hasta la próxima lista o un pedido. */
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        uint64_t wait = c->next_refresh > now ? c->next_refresh - now : 0;
+        if (wait > 1000)
+            wait = 1000;
+        until.tv_sec += (time_t)(wait / 1000);
+        until.tv_nsec += (long)(wait % 1000) * 1000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_sec++;
+            until.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&c->wake, &c->lock, &until);
+    }
+    pthread_mutex_unlock(&c->lock);
+    return NULL;
+}
+
+sl_caldera *sl_caldera_create(void) {
+    sl_caldera *c = calloc(1, sizeof(*c));
+    if (!c)
+        return NULL;
+    c->library = calloc(1, sizeof(*c->library));
+    if (!c->library || !sl_http_global_acquire()) {
+        free(c->library);
+        free(c);
+        return NULL;
+    }
+    c->curl_ready = true;
+    pthread_mutex_init(&c->lock, NULL);
+    pthread_cond_init(&c->wake, NULL);
+    if (pthread_create(&c->worker, NULL, worker, c)) {
+        sl_http_global_release();
+        pthread_cond_destroy(&c->wake);
+        pthread_mutex_destroy(&c->lock);
+        free(c->library);
+        free(c);
+        return NULL;
+    }
+    return c;
+}
+
+void sl_caldera_set_host(sl_caldera *c, uint64_t host_id, const char *address) {
+    if (!c)
+        return;
+    if (!address)
+        address = "";
+    pthread_mutex_lock(&c->lock);
+    if (c->host_id != host_id || strcmp(c->address, address)) {
+        c->host_id = host_id;
+        snprintf(c->address, sizeof(c->address), "%s", address);
+        c->host_generation++;
+        c->next_refresh = 0;
+        for (int i = 0; i < ART_SLOTS; ++i)
+            if (c->art[i].state == ART_FAILED)
+                c->art[i].state = ART_QUEUED;
+        pthread_cond_signal(&c->wake);
+    }
+    pthread_mutex_unlock(&c->lock);
+}
+
+void sl_caldera_pause(sl_caldera *c, bool paused) {
+    if (!c || atomic_exchange(&c->paused, paused) == paused)
+        return;
+    pthread_mutex_lock(&c->lock);
+    if (!paused)
+        c->next_refresh = 0; /* Al volver a la portada, lista fresca. */
+    pthread_cond_signal(&c->wake);
+    pthread_mutex_unlock(&c->lock);
+}
+
+bool sl_caldera_snapshot(sl_caldera *c, uint64_t have, sl_caldera_library *out) {
+    if (!c)
+        return false;
+    pthread_mutex_lock(&c->lock);
+    bool newer = c->library->revision > have;
+    if (newer)
+        *out = *c->library;
+    pthread_mutex_unlock(&c->lock);
+    return newer;
+}
+
+void sl_caldera_request_art(sl_caldera *c, uint32_t appid, sl_caldera_art kind) {
+    if (!c || !appid)
+        return;
+    pthread_mutex_lock(&c->lock);
+    uint64_t tick = ++c->tick;
+    art_slot *free_slot = NULL, *oldest = NULL;
+    for (int i = 0; i < ART_SLOTS; ++i) {
+        art_slot *s = &c->art[i];
+        if (s->state != ART_EMPTY && s->appid == appid && s->kind == kind) {
+            s->touched = tick;
+            pthread_mutex_unlock(&c->lock);
+            return;
+        }
+        if (s->state == ART_EMPTY && !free_slot)
+            free_slot = s;
+        /* Reemplazable: pedido viejo aún no cargado o resultado sin recoger. */
+        if (s->state != ART_LOADING && s->state != ART_EMPTY &&
+            (!oldest || s->touched < oldest->touched))
+            oldest = s;
+    }
+    art_slot *s = free_slot ? free_slot : oldest;
+    if (s) {
+        free(s->image.pixels);
+        *s = (art_slot){.appid = appid, .kind = kind, .state = ART_QUEUED, .touched = tick};
+        pthread_cond_signal(&c->wake);
+    }
+    pthread_mutex_unlock(&c->lock);
+}
+
+bool sl_caldera_take_art(sl_caldera *c, uint32_t appid, sl_caldera_art kind,
+                         sl_artwork_image *out) {
+    if (!c)
+        return false;
+    bool ok = false;
+    pthread_mutex_lock(&c->lock);
+    for (int i = 0; i < ART_SLOTS; ++i) {
+        art_slot *s = &c->art[i];
+        if (s->state == ART_READY && s->appid == appid && s->kind == kind) {
+            *out = s->image;
+            *s = (art_slot){0};
+            ok = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&c->lock);
+    return ok;
+}
+
+void sl_caldera_send(sl_caldera *c, sl_caldera_request request, uint32_t appid) {
+    if (!c || request == SL_CALDERA_REQ_NONE)
+        return;
+    pthread_mutex_lock(&c->lock);
+    if (c->order_count < 4) {
+        c->orders[c->order_count].request = request;
+        c->orders[c->order_count].appid = appid;
+        c->order_count++;
+        pthread_cond_signal(&c->wake);
+    }
+    pthread_mutex_unlock(&c->lock);
+}
+
+void sl_caldera_destroy(sl_caldera *c) {
+    if (!c)
+        return;
+    atomic_store(&c->stop, true);
+    pthread_mutex_lock(&c->lock);
+    pthread_cond_signal(&c->wake);
+    pthread_mutex_unlock(&c->lock);
+    pthread_join(c->worker, NULL);
+    for (int i = 0; i < ART_SLOTS; ++i)
+        free(c->art[i].image.pixels);
+    if (c->curl_ready)
+        sl_http_global_release();
+    pthread_cond_destroy(&c->wake);
+    pthread_mutex_destroy(&c->lock);
+    free(c->library);
+    free(c);
+}

@@ -76,6 +76,34 @@ static void center(sl_layout *l, int y, int size, const char *s) {
     text(l, 64, y, size, s);
     l->labels[l->label_count - 1].center = true;
 }
+/* Caldera: portada estilo Big Picture. Solo controles para toque y foco; el renderer
+ * dibuja la escena completa (draw_caldera). */
+static void caldera_layout(sl_ui_model *m, sl_layout *l) {
+    snprintf(l->title, sizeof(l->title), "Caldera");
+    button(l, 61, 500, 16, 130, 44, "Inicio", SL_CALDERA_TAB, 0, m->caldera_tab == 0);
+    button(l, 62, 640, 16, 170, 44, "Biblioteca", SL_CALDERA_TAB, 1, m->caldera_tab == 1);
+    const sl_caldera_game *g = sl_ui_caldera_selected(m);
+    button(l, 60, 64, 292, 250, 60, g && !g->installed ? "Instalar en la PC" : "Jugar",
+           SL_CALDERA_PLAY, 0, true);
+    int view[SL_CALDERA_MAX];
+    int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
+    for (int i = 0; i < n && l->count < 40; ++i) {
+        bool on = i == m->caldera_sel;
+        int x = SL_CALDERA_LEFT + i * SL_CALDERA_STEP - (int)m->caldera_scroll +
+                (i > m->caldera_sel ? SL_CALDERA_SEL_W - SL_CALDERA_CARD_W : 0);
+        int w = on ? SL_CALDERA_SEL_W : SL_CALDERA_CARD_W;
+        int h = on ? SL_CALDERA_SEL_H : SL_CALDERA_CARD_H;
+        if (x + w < 0 || x > 1280)
+            continue;
+        button(l, SL_CALDERA_CARD_ID + i, x, SL_CALDERA_ROW_BOTTOM - h, w, h,
+               m->caldera->games[view[i]].name, SL_CALDERA_GAME, i, on);
+    }
+    /* Pie: también tocables. */
+    button(l, 5, 1150, 672, 100, 44, "Salir", SL_BACK, 0, false);
+    button(l, 3, 1010, 672, 130, 44, "Ajustes", SL_OPEN_SETTINGS, 0, false);
+    button(l, 63, 790, 672, 210, 44, "Suspender PC", SL_CALDERA_SUSPEND, 0, false);
+    button(l, 30, 590, 672, 190, 44, "Big Picture", SL_START, 0, false);
+}
 void sl_ui_layout(sl_ui_model *m) {
     sl_layout *l = &m->layout;
     memset(l, 0, sizeof(*l));
@@ -88,7 +116,9 @@ void sl_ui_layout(sl_ui_model *m) {
                       m->page == SL_SAVING ||
                       (m->page == SL_PAIRING && !sl_ui_pair_prompt_visible(m));
     l->dialog = m->page != SL_HOME && m->page != SL_STREAM && !connecting;
-    if (m->page == SL_HOME) {
+    if (sl_ui_caldera(m)) {
+        caldera_layout(m, l);
+    } else if (m->page == SL_HOME) {
         snprintf(l->title, sizeof(l->title), sl_tr(SL_T_APP_TITLE), UI_APP_VERSION);
         {
             int selected = adding ? r->count : r->selected;
@@ -593,6 +623,17 @@ void sl_ui_layout(sl_ui_model *m) {
         l->offset_y = l->drawer ? 0 : (int)(20 * (1.f - l->opacity));
     } else
         l->opacity = 1.f;
+    if (sl_ui_caldera(m)) {
+        int n = sl_ui_caldera_view(m, (int[SL_CALDERA_MAX]){0}, SL_CALDERA_MAX);
+        if (m->caldera_sel >= n)
+            m->caldera_sel = n ? n - 1 : 0;
+        bool known = m->focus == 60 || m->focus == 61 || m->focus == 62 || m->focus == 63 ||
+                     m->focus == 3 || m->focus == 5 || m->focus == 30 ||
+                     m->focus == SL_CALDERA_CARD_ID + m->caldera_sel;
+        if (!known)
+            m->focus = SL_CALDERA_CARD_ID + m->caldera_sel;
+        return;
+    }
     if (m->page == SL_HOME) {
         int count = sl_ui_game_count(m);
         if (adding) {

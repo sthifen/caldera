@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Ayudante de Caldera para la PC.
+
+Corre junto a Steam (Modo Switch) y le da a la app de la Switch:
+  GET  /api/library            biblioteca en TSV: appid, instalado, última vez, minutos, nombre
+  GET  /art/<appid>/cover.jpg  portada vertical reducida (240x360)
+  GET  /art/<appid>/hero.jpg   fondo reducido (640x360)
+  POST /api/install/<appid>    pide a Steam que instale el juego en la PC
+  POST /api/suspend            suspende la PC
+  POST /api/stop               cierra los juegos abiertos
+
+Además vigila el log de Remote Play: si la Switch se desconecta y no vuelve en
+CALDERA_GRACIA segundos (90 por defecto), cierra el juego que quedó abierto.
+
+Habla con Steam por su depurador CEF local (127.0.0.1:8080, SharedJSContext).
+"""
+import asyncio
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import websockets
+from PIL import Image
+
+PORT = int(os.environ.get("CALDERA_PORT", "8796"))
+GRACIA = int(os.environ.get("CALDERA_GRACIA", "90"))
+STEAM = os.path.expanduser("~/.local/share/Steam")
+LOG = os.path.join(STEAM, "logs/streaming_log.txt")
+CACHE = os.path.expanduser("~/.cache/caldera")
+CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
+SIZES = {"cover": ("library_600x900.jpg", (240, 360)), "hero": ("library_hero.jpg", (640, 360))}
+
+
+def say(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+# --- Steam (CDP) -------------------------------------------------------------
+
+async def _steam_js(expr):
+    tabs = json.load(urllib.request.urlopen("http://127.0.0.1:8080/json", timeout=5))
+    tab = next(t for t in tabs if t["title"] == "SharedJSContext")
+    async with websockets.connect(tab["webSocketDebuggerUrl"], max_size=None) as ws:
+        await ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
+                                  "params": {"expression": expr, "returnByValue": True,
+                                             "awaitPromise": True}}))
+        while True:
+            r = json.loads(await ws.recv())
+            if r.get("id") == 1:
+                res = r["result"]
+                if "exceptionDetails" in res:
+                    raise RuntimeError(res["exceptionDetails"].get("text", "error JS"))
+                return res.get("result", {}).get("value")
+
+
+def steam_js(expr):
+    return asyncio.run(_steam_js(expr))
+
+
+LIBRARY_JS = """JSON.stringify(appStore.allApps.filter(a => a.app_type == 1 && a.visible_in_game_list)
+  .map(a => [a.appid, a.installed ? 1 : 0, a.rt_last_time_played || 0,
+             a.minutes_playtime_forever || 0, a.display_name]))"""
+
+_lib = {"at": 0.0, "rows": []}
+_lib_lock = threading.Lock()
+
+
+def library():
+    with _lib_lock:
+        if time.time() - _lib["at"] > 10:
+            rows = json.loads(steam_js(LIBRARY_JS))
+            # Instalados primero, por última vez jugado; después el resto por nombre.
+            rows.sort(key=lambda r: (-r[1], -r[2], r[4].lower()))
+            _lib["rows"], _lib["at"] = rows, time.time()
+        return _lib["rows"]
+
+
+def running_apps():
+    return json.loads(steam_js(
+        "JSON.stringify(SteamUIStore.RunningApps.map(a=>[String(a.appid),a.display_name]))"))
+
+
+def stop_games():
+    apps = running_apps()
+    for appid, name in apps:
+        say(f"cerrando {name} ({appid})")
+        steam_js(f'SteamClient.Apps.TerminateApp("{appid}", false)')
+    return len(apps)
+
+
+def install(appid):
+    # Abre el asistente de instalación; Steam lo muestra en Big Picture.
+    steam_js(f"SteamClient.Installs.OpenInstallWizard([{int(appid)}])")
+
+
+# --- Arte ----------------------------------------------------------------------
+
+def _source(appid, kind):
+    name = SIZES[kind][0]
+    base = os.path.join(STEAM, "appcache/librarycache", str(appid))
+    if os.path.isdir(base):
+        for root, _, files in os.walk(base):
+            if name in files:
+                return open(os.path.join(root, name), "rb").read()
+    try:
+        return urllib.request.urlopen(CDN.format(appid, name), timeout=8).read()
+    except Exception:
+        return None
+
+
+def art(appid, kind):
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, f"{appid}.{kind}.jpg")
+    if os.path.exists(path):
+        return open(path, "rb").read()
+    raw = _source(appid, kind)
+    if not raw:
+        return None
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    w, h = SIZES[kind][1]
+    # Recorta al centro para llenar exactamente w x h.
+    scale = max(w / img.width, h / img.height)
+    img = img.resize((max(w, round(img.width * scale)), max(h, round(img.height * scale))),
+                     Image.LANCZOS)
+    left, top = (img.width - w) // 2, (img.height - h) // 2
+    img = img.crop((left, top, left + w, top + h))
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=85)
+    data = out.getvalue()
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+    return data
+
+
+# --- HTTP --------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Caldera/0.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        try:
+            if self.path == "/api/library":
+                lines = [f"{a}\t{i}\t{t}\t{m}\t{n.replace(chr(9), ' ').replace(chr(10), ' ')}"
+                         for a, i, t, m, n in library()]
+                return self._send(200, ("\n".join(lines) + "\n").encode())
+            m = re.fullmatch(r"/art/(\d+)/(cover|hero)\.jpg", self.path)
+            if m:
+                data = art(int(m.group(1)), m.group(2))
+                return self._send(200, data, "image/jpeg") if data else self._send(404)
+            if self.path == "/api/ping":
+                return self._send(200, b"caldera\n")
+            self._send(404)
+        except Exception as e:
+            say("error GET", self.path, e)
+            self._send(503, str(e).encode())
+
+    def do_POST(self):
+        try:
+            m = re.fullmatch(r"/api/install/(\d+)", self.path)
+            if m:
+                install(m.group(1))
+                return self._send(200, b"ok\n")
+            if self.path == "/api/stop":
+                return self._send(200, f"{stop_games()}\n".encode())
+            if self.path == "/api/suspend":
+                say("suspendiendo la PC")
+                self._send(200, b"ok\n")
+                threading.Timer(1.5, lambda: subprocess.run(["systemctl", "suspend"])).start()
+                return
+            self._send(404)
+        except Exception as e:
+            say("error POST", self.path, e)
+            self._send(503, str(e).encode())
+
+
+# --- Vigía -------------------------------------------------------------------
+
+def vigia():
+    inicio, fin = "Streaming started to", ">>> Stopped desktop stream"
+    timer = None
+    while not os.path.exists(LOG):
+        time.sleep(2)
+    f = open(LOG, errors="replace")
+    f.seek(0, os.SEEK_END)
+    ino = os.fstat(f.fileno()).st_ino
+    while True:
+        line = f.readline()
+        if not line:
+            time.sleep(0.5)
+            try:
+                if os.stat(LOG).st_ino != ino:
+                    f = open(LOG, errors="replace")
+                    ino = os.fstat(f.fileno()).st_ino
+            except FileNotFoundError:
+                pass
+            continue
+        if inicio in line and timer:
+            timer.cancel()
+            timer = None
+            say("la Switch volvió, no cierro nada")
+        elif fin in line:
+            say(f"la Switch se desconectó; cierro el juego en {GRACIA}s si no vuelve")
+            if timer:
+                timer.cancel()
+
+            def cerrar():
+                try:
+                    if not stop_games():
+                        say("no había juegos abiertos")
+                except Exception as e:
+                    say("no pude cerrar:", e)
+            timer = threading.Timer(GRACIA, cerrar)
+            timer.start()
+
+
+def main():
+    threading.Thread(target=vigia, daemon=True).start()
+    say(f"Caldera ayudante en el puerto {PORT}, gracia {GRACIA}s")
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -9,3 +9,5 @@ void sl_ui_renderer_destroy(sl_ui_renderer *);
 
 struct sl_artwork;
 void sl_ui_renderer_set_artwork(sl_ui_renderer *, struct sl_artwork *);
+struct sl_caldera;
+void sl_ui_renderer_set_caldera(sl_ui_renderer *, struct sl_caldera *);

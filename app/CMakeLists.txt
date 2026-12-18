@@ -153,7 +153,8 @@ endif()
 target_include_directories(nsl_gfx PUBLIC src PRIVATE platforms/common)
 target_link_libraries(nsl_gfx PUBLIC nsl_video_pipeline PkgConfig::SDL2)
 target_compile_options(nsl_gfx PRIVATE -Wall -Wextra -Wno-unknown-pragmas)
-add_library(nsl_artwork STATIC platforms/common/artwork.c platforms/common/artwork_format.c)
+add_library(nsl_artwork STATIC platforms/common/artwork.c platforms/common/artwork_format.c
+    platforms/common/caldera.c)
 target_include_directories(nsl_artwork PRIVATE ${CMAKE_SOURCE_DIR}/third_party/jsmn)
 target_compile_options(nsl_artwork PRIVATE -Wall -Wextra)
 target_link_libraries(nsl_artwork PUBLIC nsl_ui nsl_remote PkgConfig::CURL PkgConfig::JPEG Threads::Threads m)
@@ -166,7 +167,7 @@ target_link_libraries(nsl_updater PUBLIC nsl_ui nsl_remote PkgConfig::CURL ${MBE
 add_library(nsl_ui STATIC src/ui/ui_model.c src/ui/ui_layout.c src/ui/ui_events.c src/input/input_router.c
     src/services/host_registry.c src/services/auth_store.c src/services/host_key_store.c src/services/i18n.c
     src/services/update_config.c src/services/video_settings.c src/services/special_settings.c
-    src/input/guide_pulse.c)
+    src/input/guide_pulse.c src/services/caldera_library.c)
 target_include_directories(nsl_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(nsl_ui PRIVATE -Wall -Wextra)
 target_link_libraries(nsl_ui PUBLIC m)

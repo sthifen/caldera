@@ -1,6 +1,7 @@
 #include "platform/application.h"
 #include "app_lifecycle.h"
 #include "artwork.h"
+#include "caldera.h"
 #include "http_route.h"
 #include "media.h"
 #include "platform/events.h"
@@ -38,6 +39,8 @@ typedef struct application {
     sl_ui_renderer *renderer;
     sl_runtime *runtime;
     sl_artwork *artwork;
+    sl_caldera *caldera;
+    sl_caldera_library *caldera_lib;
     sl_updater *updater;
     bool http_global;
     sl_debug_snapshot debug;
@@ -45,6 +48,32 @@ typedef struct application {
     sl_command replacement;
     sl_auth_store replacement_store;
 } application;
+/* Caldera: sigue a la PC elegida, trae su biblioteca y manda las órdenes de la UI. */
+static void caldera_tick(application *a) {
+    if (!a->caldera || !a->caldera_lib)
+        return;
+    const sl_host_registry *r = &a->ui.store.registry;
+    const sl_host *h = !sl_ui_adding_host(&a->ui) && r->selected >= 0 && r->selected < r->count
+                           ? &r->hosts[r->selected]
+                           : NULL;
+    char address[64] = {0};
+    if (h && h->paired && h->address[0]) {
+        snprintf(address, sizeof(address), "%s", h->address);
+        char *colon = strchr(address, ':');
+        if (colon && !strchr(colon + 1, ':'))
+            *colon = 0; /* "ip:puerto" -> "ip" */
+    }
+    sl_caldera_set_host(a->caldera, address[0] ? h->id : 0, address);
+    sl_caldera_pause(a->caldera, a->ui.streaming || a->ui.page != SL_HOME);
+    if (sl_caldera_snapshot(a->caldera, a->caldera_lib->revision, a->caldera_lib)) {
+        a->ui.caldera = a->caldera_lib;
+        sl_ui_layout(&a->ui);
+    }
+    if (a->ui.caldera_request != SL_CALDERA_REQ_NONE) {
+        sl_caldera_send(a->caldera, a->ui.caldera_request, a->ui.caldera_request_appid);
+        a->ui.caldera_request = SL_CALDERA_REQ_NONE;
+    }
+}
 static bool submit_runtime(application *a, const sl_command *cmd, const sl_auth_store *store) {
     bool ok = sl_runtime_submit(a->runtime, cmd, store);
     if (ok)
@@ -309,6 +338,11 @@ int sl_application_run(int argc, char **argv) {
     sl_log_start();
     if (!offline)
         a->artwork = sl_artwork_create(sl_system_data_dir(), NULL, NULL);
+    if (!offline) {
+        a->caldera_lib = calloc(1, sizeof(*a->caldera_lib));
+        if (a->caldera_lib)
+            a->caldera = sl_caldera_create();
+    }
     if (!offline && a->ui.update_check)
         a->updater = start_updater(argc, argv);
     a->ui.now = a->ui.entered_at = sl_system_now();
@@ -341,6 +375,7 @@ int sl_application_run(int argc, char **argv) {
         return 1;
     }
     sl_ui_renderer_set_artwork(a->renderer, a->artwork);
+    sl_ui_renderer_set_caldera(a->renderer, a->caldera);
     sl_input_init(&a->input, &a->ui, remote_input, sl_media_neutral, a);
     sl_media_hooks(draw, event, a);
     if (auth < 0)
@@ -395,6 +430,7 @@ int sl_application_run(int argc, char **argv) {
         }
         sl_app_foreground(&a->lifecycle, sl_events_foreground());
         sl_artwork_pause(a->artwork, a->ui.streaming || a->ui.page != SL_HOME);
+        caldera_tick(a);
         sl_input_tick(&a->input, a->ui.now);
         sl_media_gate(sl_app_allow_remote(&a->lifecycle, sl_ui_remote(&a->ui)) &&
                       sl_gfx_healthy(sl_media_gfx()));
@@ -497,6 +533,10 @@ int sl_application_run(int argc, char **argv) {
             sl_gfx_finish(sl_media_gfx());
         SDL_Delay(1);
     }
+    sl_ui_renderer_set_caldera(a->renderer, NULL);
+    sl_caldera_destroy(a->caldera);
+    a->ui.caldera = NULL;
+    free(a->caldera_lib);
     sl_artwork_destroy(a->artwork);
     sl_updater_destroy(a->updater);
     sl_runtime_destroy(a->runtime);

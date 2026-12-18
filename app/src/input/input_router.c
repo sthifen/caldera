@@ -75,6 +75,8 @@ static sl_action key_action(int k) {
         return SL_OPEN_SETTINGS;
     case SL_KEY_Y:
         return SL_START;
+    case SL_KEY_PLUS:
+        return SL_CALDERA_SUSPEND;
     case SL_KEY_L:
         return SL_PREV_HOST;
     case SL_KEY_R:
