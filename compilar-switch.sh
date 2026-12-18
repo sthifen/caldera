@@ -10,7 +10,7 @@ EXTRA=()
 # El contenedor puede no traer las autoridades de certificados más nuevas: usa las de la PC.
 for ca in /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/certs/ca-certificates.crt; do
   [ -f "$ca" ] || continue
-  cp "$ca" build/host-ca.crt
+  install -m 644 "$ca" build/host-ca.crt
   EXTRA=(-e SSL_CERT_FILE=/src/build/host-ca.crt -e CURL_CA_BUNDLE=/src/build/host-ca.crt)
   break
 done
