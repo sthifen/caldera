@@ -101,6 +101,10 @@ void sl_ui_runtime_event(sl_ui_model *m, const sl_runtime_event *event) {
             m->intent.host = *h;
         }
         m->pairing_code[0] = 0;
+        if (m->caldera_linking && !e.account) {
+            sl_ui_caldera_linked(m);
+            break;
+        }
         m->page = e.account ? SL_NETWORK_TEST : SL_CONNECTING;
         break;
     }

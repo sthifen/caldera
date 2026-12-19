@@ -16,13 +16,14 @@ that opens Steam by itself plus a window to configure and repair things.
 |---|---|---|
 | Library, install, close games, suspend, menus | ✔ | ✔ |
 | Gets Steam ready by itself | ✔ | ✔ |
-| Game stays off the PC monitor | ✔ (gamescope) | Only with a virtual display (experimental) |
+| Game stays off the PC monitor | ✔ (gamescope) | ✔ The monitor goes black |
+| Use the PC while someone plays on the Switch | ✔ | No |
 | FPS counter | MangoHud, or Steam's | Steam's |
 | Stays awake with the lid closed | ✔ | Change it in power options |
 | Send the app to the Switch | USB (MTP) | microSD in the PC, or copy it by hand |
 
-> Used daily on Fedora with GNOME and NVIDIA. The Windows build is new: its tests pass under Wine, but it has
-> not been tried on a real Windows PC yet. Steam as a Flatpak is untested too.
+> Used daily on Fedora with GNOME and NVIDIA. On Windows 11 the library, Big Picture and streaming
+> have worked; the built-in black curtain (0.2) has only been tested under Wine. Steam as a Flatpak is untested too.
 
 ## Install
 
@@ -35,7 +36,7 @@ You need a homebrew-capable Switch, and Steam with **Remote Play** enabled on a 
    Restart Steam once afterwards.
 2. **Switch.** Copy `caldera.nro` to `switch/caldera/caldera.nro` on the microSD card.
 3. **First run.** Open Caldera from hbmenu and accept adding it to the HOME Menu (it cannot stream from the Album).
-   Pick your PC and type the code shown on the Switch into Steam. PCs paired with NSteamLink are imported.
+   Press **−**, pick your PC and type the code shown on the Switch into Steam. PCs paired with NSteamLink are imported.
 
 ## Security
 

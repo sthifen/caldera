@@ -41,6 +41,7 @@ typedef struct application {
     sl_artwork *artwork;
     sl_caldera *caldera;
     sl_caldera_library *caldera_lib;
+    uint64_t last_pc;
     sl_updater *updater;
     bool http_global;
     sl_debug_snapshot debug;
@@ -48,6 +49,31 @@ typedef struct application {
     sl_command replacement;
     sl_auth_store replacement_store;
 } application;
+/* Caldera: la última PC usada, para volver a ella al abrir. */
+static void last_pc_path(char *out, size_t size) {
+    snprintf(out, size, "%s/caldera-pc.txt", sl_system_data_dir());
+}
+static uint64_t last_pc_load(void) {
+    char path[600];
+    unsigned long long id = 0;
+    last_pc_path(path, sizeof(path));
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return 0;
+    if (fscanf(f, "%llx", &id) != 1)
+        id = 0;
+    fclose(f);
+    return id;
+}
+static void last_pc_save(uint64_t id) {
+    char path[600];
+    last_pc_path(path, sizeof(path));
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return;
+    fprintf(f, "%llx\n", (unsigned long long)id);
+    fclose(f);
+}
 /* Caldera: sigue a la PC elegida, trae su biblioteca y manda las órdenes de la UI. */
 static void caldera_tick(application *a) {
     if (!a->caldera || !a->caldera_lib)
@@ -56,6 +82,11 @@ static void caldera_tick(application *a) {
     const sl_host *h = !sl_ui_adding_host(&a->ui) && r->selected >= 0 && r->selected < r->count
                            ? &r->hosts[r->selected]
                            : NULL;
+    if (h && h->paired && h->client_id && h->client_id != a->last_pc && sl_ui_caldera(&a->ui) &&
+        sl_host_online(h, a->ui.now)) {
+        a->last_pc = h->client_id;
+        last_pc_save(a->last_pc);
+    }
     char address[64] = {0};
     if (h && h->paired && h->address[0]) {
         snprintf(address, sizeof(address), "%s", h->address);
@@ -348,7 +379,12 @@ int sl_application_run(int argc, char **argv) {
      * Las versiones nuevas las manda la PC. */
     a->ui.update_check = false;
     (void)start_updater;
-    a->ui.now = a->ui.entered_at = sl_system_now();
+    a->ui.now = a->ui.entered_at = a->ui.caldera_started = sl_system_now();
+    a->ui.caldera_on = a->caldera != NULL;
+    a->last_pc = a->caldera ? last_pc_load() : 0;
+    for (int i = 0; a->last_pc && i < a->ui.store.registry.count; ++i)
+        if (a->ui.store.registry.hosts[i].client_id == a->last_pc)
+            a->ui.store.registry.selected = i;
     if (!stream_media_init(sl_log)) {
 #if NSL_DIAGNOSTICS
         fprintf(stderr, "Media initialization failed\n");

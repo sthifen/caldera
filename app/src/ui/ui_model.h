@@ -102,7 +102,9 @@ typedef enum sl_action {
     SL_CALDERA_TAB,
     SL_CALDERA_SUSPEND,
     SL_CALDERA_FPS, /* Menú durante el juego. */
-    SL_CALDERA_GO
+    SL_CALDERA_GO,
+    SL_CALDERA_PCS, /* Abre o cierra la lista de PCs (botón −). */
+    SL_CALDERA_PC   /* Conectarse a la PC número arg. */
 } sl_action;
 typedef enum sl_command_type {
     SL_CMD_NONE,
@@ -250,6 +252,15 @@ typedef struct sl_ui_model {
     uint32_t caldera_wake_appid;
     uint64_t caldera_wake_at, caldera_wake_sent_at, caldera_online_at;
     char caldera_notice[96];
+    /* Elegir PC: hoja lateral que se abre con − desde cualquier portada. */
+    bool caldera_on; /* Hay cliente del ayudante (lo pone la aplicación). */
+    uint64_t caldera_started;
+    bool caldera_pcs, caldera_picked;
+    int caldera_pcs_sel;
+    uint64_t caldera_pcs_at;
+    /* Vincular y volver a la biblioteca, sin abrir Big Picture. */
+    bool caldera_linking, caldera_linked;
+    uint64_t caldera_wait_host, caldera_wait_at; /* Esperando la biblioteca de esa PC. */
 } sl_ui_model;
 void sl_ui_init(sl_ui_model *m, const sl_auth_store *store);
 void sl_ui_layout(sl_ui_model *m);
@@ -297,6 +308,16 @@ int sl_ui_caldera_view(const sl_ui_model *, int *out, int capacity);
 const sl_caldera_game *sl_ui_caldera_selected(const sl_ui_model *);
 bool sl_ui_caldera_online(const sl_ui_model *);
 bool sl_ui_caldera_preparing(const sl_ui_model *);
+/* PC vinculada y encendida cuya biblioteca todavía no llegó. */
+bool sl_ui_caldera_waiting(const sl_ui_model *);
+/* Se vinculó: cortar antes de que empiece la transmisión. */
+void sl_ui_caldera_linked(sl_ui_model *);
+#define SL_CALDERA_PCS_W     560
+#define SL_CALDERA_PCS_TOP   140
+#define SL_CALDERA_PCS_ROW   74
+#define SL_CALDERA_PCS_SHOWN 7
+#define SL_CALDERA_PC_ID     2000
+int sl_ui_caldera_pcs_first(const sl_ui_model *); /* Primera fila visible. */
 /* Ajustes de Caldera: filas visibles y su texto. */
 typedef enum sl_caldera_cfg_row {
     SL_CFG_PERFIL,

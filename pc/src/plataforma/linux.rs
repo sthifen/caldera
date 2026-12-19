@@ -84,8 +84,21 @@ pub fn hay_gamescope() -> bool {
 // ───────────────────────── red ─────────────────────────
 
 pub fn red() -> Red {
+    red_hacia(None)
+}
+
+/// Aquí no hace falta: el juego corre en la pantalla virtual de gamescope.
+pub fn cortina(_: bool) {}
+
+/// La red por donde se llega a esa dirección (con cable y WiFi a la vez no es siempre la
+/// misma por la que se sale a internet).
+pub fn red_hacia(destino: Option<std::net::Ipv4Addr>) -> Red {
     let tras = |t: &str, k: &str| t.split_whitespace().skip_while(|w| *w != k).nth(1).unwrap_or("").to_string();
-    let dev = tras(&salida("ip", &["-4", "route", "show", "default"]).unwrap_or_default(), "dev");
+    let ruta = match destino {
+        Some(d) => salida("ip", &["-4", "route", "get", &d.to_string()]),
+        None => salida("ip", &["-4", "route", "show", "default"]),
+    };
+    let dev = tras(&ruta.unwrap_or_default(), "dev");
     if dev.is_empty() {
         return Red::default();
     }

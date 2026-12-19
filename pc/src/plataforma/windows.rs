@@ -29,11 +29,11 @@ const REGLA: &str = "Caldera";
 
 static MODO: AtomicBool = AtomicBool::new(false);
 
-fn w(s: &str) -> Vec<u16> {
+pub(super) fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-fn de_w(b: &[u16]) -> String {
+pub(super) fn de_w(b: &[u16]) -> String {
     String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
 }
 
@@ -130,17 +130,23 @@ pub fn abrir(ruta: &Path) {
 // ───────────────────────── red ─────────────────────────
 
 pub fn red() -> Red {
-    leer_red().unwrap_or_default()
+    red_hacia(None)
 }
 
-fn leer_red() -> Option<Red> {
+/// La red por donde se llega a esa dirección: con cable y WiFi a la vez, la de la Switch no
+/// siempre es la que Windows usa para internet.
+pub fn red_hacia(destino: Option<std::net::Ipv4Addr>) -> Red {
+    leer_red(destino.unwrap_or([1, 1, 1, 1].into())).unwrap_or_default()
+}
+
+fn leer_red(destino: std::net::Ipv4Addr) -> Option<Red> {
     let mut indice = 0u32;
     let mut n = 32 * 1024u32;
     let mut b = vec![0u64; n as usize / 8]; // u64 para que quede alineado
     // SAFETY: `b` está alineado y mide `n` bytes; la lista que devuelve Windows apunta dentro
     // de `b`, que vive hasta el final, y cada puntero se comprueba antes de usarlo.
     unsafe {
-        if GetBestInterface(u32::from_ne_bytes([1, 1, 1, 1]), &mut indice) != 0 {
+        if GetBestInterface(u32::from_ne_bytes(destino.octets()), &mut indice) != 0 {
             return None;
         }
         let banderas = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
@@ -309,6 +315,19 @@ pub fn modo_normal() -> Result<String, String> {
 /// Si la vez pasada se cortó a medias, devuelve los monitores a su lugar.
 pub fn al_arrancar() {
     restaurar_monitores();
+    quitar_cortina_vieja();
+    super::cortina::arrancar();
+}
+
+/// Antes la cortina era un programa aparte (cortina.exe) que arrancaba con Windows.
+fn quitar_cortina_vieja() {
+    let _ = escribir_registro(ARRANQUE, "CalderaCortina", None);
+    let vieja = dir_datos().join("cortina.exe");
+    if vieja.is_file() {
+        let _ = correr("taskkill", &["/IM", "cortina.exe", "/F"]);
+        std::thread::sleep(Duration::from_millis(500)); // que Windows suelte el .exe
+        let _ = std::fs::remove_file(vieja);
+    }
 }
 
 pub fn hay_nvidia() -> bool {

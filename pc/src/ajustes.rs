@@ -17,13 +17,15 @@ pub struct Pantalla {
     pub visible: bool,
     /// Windows: usar un monitor virtual como principal mientras se juega (experimental).
     pub monitor_virtual: bool,
+    /// Windows: poner el monitor en negro mientras se juega en la Switch.
+    pub cortina: bool,
     #[serde(flatten)]
     pub otros: Map<String, Value>,
 }
 
 impl Default for Pantalla {
     fn default() -> Self {
-        Self { ancho: 1280, alto: 720, hz: 60, gpu: "nvidia".into(), visible: false, monitor_virtual: false, otros: Map::new() }
+        Self { ancho: 1280, alto: 720, hz: 60, gpu: "nvidia".into(), visible: false, monitor_virtual: false, cortina: true, otros: Map::new() }
     }
 }
 

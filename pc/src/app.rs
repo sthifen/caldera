@@ -689,7 +689,7 @@ impl App {
                 ui,
                 &if e.modo_switch { format!("Steam está {donde}") } else { "Steam está en el escritorio".to_string() },
                 if cfg!(windows) {
-                    "Steam en Big Picture, listo para la Switch. Al terminar vuelve solo al escritorio."
+                    "Steam en Big Picture, listo para la Switch. Mientras jugás el monitor queda en negro; al terminar vuelve todo solo."
                 } else {
                     "En Modo Switch el juego se ve solo en la Switch, no en el monitor, y Steam no pide permiso para compartir pantalla."
                 },
@@ -803,7 +803,7 @@ impl App {
 
     fn s_pantalla(&mut self, ui: &mut Ui, e: &Estado) {
         let ctx = ui.ctx().clone();
-        titulo(ui, "Pantalla virtual", if cfg!(windows) { "Lo que usa el monitor virtual, si tenés uno." } else { "La pantalla invisible donde corre Steam en Modo Switch." });
+        titulo(ui, "Pantalla virtual", if cfg!(windows) { "Qué se ve en esta PC mientras jugás en la Switch." } else { "La pantalla invisible donde corre Steam en Modo Switch." });
         grupo(ui, "", |ui| {
             let modos = [(1280, 720), (1600, 900), (1920, 1080)];
             let mut i = modos.iter().position(|&(w, h)| w == self.aj.pantalla.ancho && h == self.aj.pantalla.alto).unwrap_or(0);
@@ -817,6 +817,11 @@ impl App {
             });
             self.aj.pantalla.hz = if hz == 0 { 30 } else { 60 };
             if cfg!(windows) {
+                let mut v = self.aj.pantalla.cortina;
+                fila(ui, "Tapar el monitor mientras jugás", "Queda en negro y el juego se ve solo en la Switch. Ctrl + Alt + C lo muestra y lo vuelve a tapar.", |ui| {
+                    interruptor(ui, &mut v);
+                });
+                self.aj.pantalla.cortina = v;
                 let mut v = self.aj.pantalla.monitor_virtual;
                 fila(
                     ui,

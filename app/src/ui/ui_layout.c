@@ -88,13 +88,14 @@ static void caldera_layout(sl_ui_model *m, sl_layout *l) {
         return; /* La hoja de Ajustes se maneja con botones; nada tocable detrás. */
     button(l, 61, 500, 16, 130, 44, "Inicio", SL_CALDERA_TAB, 0, m->caldera_tab == 0);
     button(l, 62, 640, 16, 170, 44, "Biblioteca", SL_CALDERA_TAB, 1, m->caldera_tab == 1);
+    button(l, 64, 850, 16, 290, 44, "PC", SL_CALDERA_PCS, 0, false);
     const sl_caldera_game *g = sl_ui_caldera_selected(m);
     if (m->caldera_tab == 0)
         button(l, 60, 64, 292, 250, 60, g && !g->installed ? "Instalar en la PC" : "Jugar",
                SL_CALDERA_PLAY, 0, true);
     int view[SL_CALDERA_MAX];
     int n = sl_ui_caldera_view(m, view, SL_CALDERA_MAX);
-    for (int i = 0; i < n && l->count < 42; ++i) {
+    for (int i = 0; i < n && l->count < (m->caldera_pcs ? 36 : 43); ++i) {
         int x, y, w, h;
         sl_ui_caldera_card(m, i, &x, &y, &w, &h);
         if (x + w < 0 || x > 1280 || y + h < 70 || y > 668)
@@ -108,7 +109,26 @@ static void caldera_layout(sl_ui_model *m, sl_layout *l) {
     button(l, 63, 790, 672, 210, 44, "Suspender PC", SL_CALDERA_SUSPEND, 0, false);
     button(l, 30, 590, 672, 190, 44, "Big Picture", SL_START, 0, false);
 }
+/* Filas tocables de la hoja de PCs; lo de atrás se sigue viendo pero no responde. */
+static void pcs_layout(const sl_ui_model *m, sl_layout *l) {
+    for (int i = 0; i < l->count; ++i)
+        l->controls[i].disabled = true;
+    int first = sl_ui_caldera_pcs_first(m), total = m->store.registry.count + 1;
+    for (int i = first; i < total && i < first + SL_CALDERA_PCS_SHOWN; ++i)
+        button(l, SL_CALDERA_PC_ID + i, 1280 - SL_CALDERA_PCS_W + 24,
+               SL_CALDERA_PCS_TOP + (i - first) * SL_CALDERA_PCS_ROW, SL_CALDERA_PCS_W - 48,
+               SL_CALDERA_PCS_ROW - 6,
+               i == total - 1 ? "Agregar otra PC" : m->store.registry.hosts[i].name, SL_CALDERA_PC,
+               i, false);
+    button(l, SL_CALDERA_PC_ID - 1, 0, 0, 1280 - SL_CALDERA_PCS_W, 720, "Cerrar", SL_BACK, 0, false);
+}
+static void home_layout(sl_ui_model *m);
 void sl_ui_layout(sl_ui_model *m) {
+    home_layout(m);
+    if (m->caldera_pcs && m->page == SL_HOME)
+        pcs_layout(m, &m->layout);
+}
+static void home_layout(sl_ui_model *m) {
     sl_layout *l = &m->layout;
     memset(l, 0, sizeof(*l));
     sl_host_registry *r = &m->store.registry;
@@ -175,6 +195,10 @@ void sl_ui_layout(sl_ui_model *m) {
                 snprintf(pair->value, sizeof(pair->value), "%s",
                          sl_tr(SL_T_CLOUD_SERVICE_UNAVAILABLE));
             }
+        } else if (sl_ui_caldera_waiting(m)) {
+            center(l, 360, 44, "Abriendo tu biblioteca…");
+            center(l, 432, 24, "La primera vez la PC tarda un poco en preparar Steam");
+            l->labels[l->label_count - 1].muted = true;
         } else if (h) {
             if (games) {
                 text(l, 52, 236, 36, sl_tr(SL_T_RECENT));
@@ -213,7 +237,13 @@ void sl_ui_layout(sl_ui_model *m) {
         button(l, 3, 1060, 632, 180, 64, sl_tr(SL_T_SETTINGS_KEY), SL_OPEN_SETTINGS, 0, false);
         button(l, 5, 40, 632, 180, 64, sl_tr(adding && r->count ? SL_T_BACK_KEY : SL_T_EXIT_KEY),
                SL_BACK, 0, false);
-        if (adding)
+        if (m->caldera_on && r->count)
+            button(l, 64, 830, 632, 214, 64, "-  Cambiar PC", SL_CALDERA_PCS, 0, false);
+        if (sl_ui_caldera_waiting(m))
+            text(l, 260, 648, 24, "Y  Abrir Big Picture");
+        else if (ready && m->caldera_on)
+            text(l, 260, 648, 24, "Sin Caldera en esta PC: abrila ahí y tocá Instalar");
+        else if (adding)
             text(l, 260, 648, 24, sl_tr(SL_T_CONFIRM_KEY));
         else if (online)
             text(l, 260, 648, 24,

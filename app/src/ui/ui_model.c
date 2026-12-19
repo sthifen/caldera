@@ -119,6 +119,13 @@ bool sl_ui_caldera_online(const sl_ui_model *m) {
 bool sl_ui_caldera_preparing(const sl_ui_model *m) {
     return m->caldera && m->caldera->config.valid && m->caldera->config.preparing;
 }
+bool sl_ui_caldera_waiting(const sl_ui_model *m) {
+    if (!m->caldera_on || m->page != SL_HOME || sl_ui_adding_host(m) || sl_ui_caldera(m))
+        return false;
+    const sl_host *h = &m->store.registry.hosts[m->store.registry.selected];
+    return h->paired && sl_host_online(h, m->now) && m->caldera_wait_host == h->id &&
+           m->now - m->caldera_wait_at < 35000;
+}
 static void caldera_notice(sl_ui_model *m, const char *text) {
     snprintf(m->caldera_notice, sizeof(m->caldera_notice), "%s", text);
     m->caldera_notice_at = m->now;
@@ -285,6 +292,7 @@ void sl_ui_stopped(sl_ui_model *m, bool unexpected) {
         page(m, SL_HOME);
     sl_ui_layout(m);
 }
+static void caldera_pc_tick(sl_ui_model *m);
 void sl_ui_tick(sl_ui_model *m, uint64_t now) {
     float dt = now >= m->now ? fminf((float)(now - m->now), 64.f) : 0.f;
     m->now = now;
@@ -363,6 +371,7 @@ void sl_ui_tick(sl_ui_model *m, uint64_t now) {
             }
         }
     }
+    caldera_pc_tick(m);
     if (m->leaving && now >= m->leave_at + 160)
         back_now(m);
     /* Offer a found update once, when nothing else is in progress. */
@@ -411,6 +420,7 @@ static void start_id(sl_ui_model *m, int game, uint64_t game_id, bool test_only)
     m->intent.host = *h;
     m->intent.generation = m->generation;
     m->intent.test_only = test_only;
+    m->caldera_linking = m->caldera_on && !h->paired && !test_only;
     if (game_id && h->paired)
         m->intent.game_id = game_id;
     else if (game >= 0 && game < SL_RECENT_LIMIT && h->paired)
@@ -804,9 +814,144 @@ static void cfg_action(sl_ui_model *m, sl_action a) {
         break;
     }
 }
+
+/* ---------------- Elegir PC ---------------- */
+int sl_ui_caldera_pcs_first(const sl_ui_model *m) {
+    int total = m->store.registry.count + 1; /* + "Agregar otra PC" */
+    int first = m->caldera_pcs_sel - (SL_CALDERA_PCS_SHOWN - 2);
+    if (first > total - SL_CALDERA_PCS_SHOWN)
+        first = total - SL_CALDERA_PCS_SHOWN;
+    return first < 0 ? 0 : first;
+}
+static void pcs_show(sl_ui_model *m, bool open) {
+    m->caldera_pcs = open;
+    m->caldera_pcs_at = m->now;
+    m->caldera_pcs_sel = sl_ui_adding_host(m) ? m->store.registry.count : m->store.registry.selected;
+}
+static void pcs_select(sl_ui_model *m, int index) {
+    m->adding_host = false;
+    m->store.registry.selected = index;
+    m->focus = m->store.registry.hosts[index].focus;
+    m->caldera_sel = 0;
+    m->caldera_pos = m->caldera_scroll = m->caldera_target = 0;
+    m->caldera_sel_at = m->now;
+    m->caldera_waking = false;
+    m->caldera_wait_host = 0;
+}
+static void pcs_connect(sl_ui_model *m, int index) {
+    if (index < 0 || index > m->store.registry.count)
+        return;
+    if (index == m->store.registry.count) {
+        pcs_show(m, false);
+        sl_ui_action(m, SL_OPEN_ADD, 0);
+        return;
+    }
+    const sl_host *h = &m->store.registry.hosts[index];
+    bool online = sl_host_online(h, m->now);
+    if (!h->paired && !online) {
+        caldera_notice(m, "Esa PC no responde: encendela y abrí Steam");
+        return;
+    }
+    m->caldera_picked = true;
+    if (sl_ui_adding_host(m) || index != m->store.registry.selected)
+        pcs_select(m, index);
+    pcs_show(m, false);
+    if (!h->paired)
+        start(m, -1, false); /* Muestra el código y vuelve a la biblioteca. */
+}
+static void pcs_action(sl_ui_model *m, sl_action a, int arg) {
+    int last = m->store.registry.count;
+    if (m->caldera_pcs_sel > last)
+        m->caldera_pcs_sel = last;
+    switch (a) {
+    case SL_UP:
+        if (m->caldera_pcs_sel > 0)
+            --m->caldera_pcs_sel;
+        break;
+    case SL_DOWN:
+        if (m->caldera_pcs_sel < last)
+            ++m->caldera_pcs_sel;
+        break;
+    case SL_ACCEPT:
+        pcs_connect(m, m->caldera_pcs_sel);
+        break;
+    case SL_CALDERA_PC:
+        pcs_connect(m, arg);
+        break;
+    case SL_BACK:
+    case SL_CALDERA_PCS:
+        pcs_show(m, false);
+        break;
+    default:
+        break;
+    }
+    sl_ui_layout(m);
+}
+void sl_ui_caldera_linked(sl_ui_model *m) {
+    m->caldera_linking = false;
+    m->caldera_linked = true;
+    ++m->generation;
+    emit(m, SL_CMD_CANCEL);
+    m->depth = 0;
+    page(m, SL_STOPPING);
+}
+static void caldera_pc_tick(sl_ui_model *m) {
+    if (!m->caldera_on)
+        return;
+    if (m->page != SL_HOME) {
+        m->caldera_pcs = false;
+        m->caldera_wait_host = 0; /* Al volver se espera de nuevo. */
+        return;
+    }
+    if (m->caldera_linked && m->command.type == SL_CMD_NONE) {
+        m->caldera_linked = false;
+        emit(m, SL_CMD_SAVE);
+        caldera_notice(m, "PC vinculada");
+    }
+    if (sl_ui_adding_host(m))
+        return;
+    sl_host_registry *r = &m->store.registry;
+    /* Al abrir: si la última PC está apagada y hay otra vinculada encendida (Windows y
+     * Linux en la misma máquina), esa. En cuanto se elige una a mano, no se cambia más. */
+    if (!m->caldera_picked && !m->caldera_pcs && !m->caldera_cfg && !m->caldera_waking &&
+        m->now - m->caldera_started < 30000 && m->now - m->caldera_started > 2500 &&
+        !sl_host_online(&r->hosts[r->selected], m->now))
+        for (int i = 0; i < r->count; ++i)
+            if (r->hosts[i].paired && sl_host_online(&r->hosts[i], m->now)) {
+                char text[96];
+                pcs_select(m, i);
+                m->caldera_picked = true;
+                snprintf(text, sizeof(text), "Conectado a %.60s", r->hosts[i].name);
+                caldera_notice(m, text);
+                break;
+            }
+    const sl_host *h = &r->hosts[r->selected];
+    if (!h->paired || !sl_host_online(h, m->now) || sl_ui_caldera(m))
+        m->caldera_wait_host = 0;
+    else if (m->caldera_wait_host != h->id) {
+        m->caldera_wait_host = h->id;
+        m->caldera_wait_at = m->now;
+    }
+}
 static void action(sl_ui_model *m, sl_action a, int arg) {
     if (m->page == SL_CLOSING || m->leaving)
         return;
+    if (m->caldera_pcs && m->page == SL_HOME) {
+        pcs_action(m, a, arg);
+        return;
+    }
+    if (a == SL_CALDERA_PCS) {
+        if (m->caldera_on && m->page == SL_HOME && !m->caldera_cfg) {
+            pcs_show(m, true);
+            sl_ui_layout(m);
+        }
+        return;
+    }
+    if (m->page == SL_HOME && (a == SL_ACCEPT || a == SL_RECENT || a == SL_CALDERA_PLAY ||
+                               a == SL_CALDERA_GAME || (a >= SL_LEFT && a <= SL_DOWN)))
+        m->caldera_picked = true; /* Ya está usando esta PC. */
+    if ((a == SL_ACCEPT || a == SL_RECENT) && sl_ui_caldera_waiting(m))
+        return; /* La biblioteca está por llegar; Y abre Big Picture igual. */
     if (m->caldera_cfg) {
         if (sl_ui_caldera(m)) {
             cfg_action(m, a);

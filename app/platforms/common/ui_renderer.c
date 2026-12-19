@@ -1182,6 +1182,67 @@ static void draw_caldera_cfg(sl_ui_renderer *r, const sl_ui_model *m) {
     draw_text(r, "Cambiar", px + 42, centered_y(r, "Cambiar", 24, 677, 34, 200), 200, 40, 24, cal_muted);
     r->text_alpha = alpha;
 }
+/* Aviso breve arriba de todo (p. ej. suspender). */
+static void draw_caldera_notice(sl_ui_renderer *r, const sl_ui_model *m) {
+    if (!m->caldera_notice[0] || m->now - m->caldera_notice_at >= 3000)
+        return;
+    int w = text_width(r, m->caldera_notice, 26) + 56;
+    rounded(r->renderer, (sl_gfx_rect){(1280 - w) / 2, 86, w, 56}, 18, (sl_gfx_color){17, 24, 35, 235});
+    draw_text(r, m->caldera_notice, (1280 - w) / 2 + 28,
+              centered_y(r, m->caldera_notice, 26, 86, 56, w), w, 60, 26, cal_fg);
+}
+/* Elegir PC: hoja desde la derecha, debajo del nombre de la PC. */
+static void draw_caldera_pcs(sl_ui_renderer *r, const sl_ui_model *m) {
+    float t = cal_ease((m->now - m->caldera_pcs_at) / 260.f);
+    float k = m->caldera_pcs ? t : 1.f - t;
+    if (!m->caldera_pcs_at || k <= 0.f)
+        return;
+    sl_gfx *g = r->renderer;
+    const sl_host_registry *hosts = &m->store.registry;
+    int w = SL_CALDERA_PCS_W, x = 1280 - (int)(w * k), px = x + 44;
+    rect(g, (sl_gfx_rect){0, 0, 1280, 720}, (sl_gfx_color){4, 8, 14, (Uint8)(150 * k)});
+    caldera_soft(r, (sl_gfx_rect){x, 0, w + 40, 720}, 40, (sl_gfx_color){0, 0, 0, (Uint8)(170 * k)});
+    rect(g, (sl_gfx_rect){x, 0, w, 720}, (sl_gfx_color){13, 20, 31, 252});
+    rect(g, (sl_gfx_rect){x, 0, 1, 720}, (sl_gfx_color){255, 255, 255, 18});
+    float alpha = r->text_alpha;
+    r->text_alpha = k;
+    draw_text(r, "Conectarse a", px, 34, 460, 50, 40, cal_fg);
+    draw_text(r, "Las PCs de tu red aparecen solas.", px, 88, w - 88, 34, 22, cal_muted);
+    int first = sl_ui_caldera_pcs_first(m), total = hosts->count + 1;
+    for (int i = first; i < total && i < first + SL_CALDERA_PCS_SHOWN; ++i) {
+        int y = SL_CALDERA_PCS_TOP + (i - first) * SL_CALDERA_PCS_ROW, h = SL_CALDERA_PCS_ROW - 6;
+        if (i == m->caldera_pcs_sel) {
+            rounded(g, (sl_gfx_rect){x + 24, y, w - 48, h}, 14, (sl_gfx_color){26, 159, 255, 46});
+            rect(g, (sl_gfx_rect){x + 24, y + 14, 4, h - 28}, cal_blue);
+        }
+        if (i == hosts->count) {
+            draw_text(r, "+", px + 2, centered_y(r, "+", 30, y, h, 40), 40, h, 30, cal_blue_soft);
+            draw_text(r, "Agregar otra PC", px + 34, centered_y(r, "Agregar otra PC", 26, y, h, 400),
+                      400, h, 26, cal_blue_soft);
+            continue;
+        }
+        const sl_host *host = &hosts->hosts[i];
+        bool online = sl_host_online(host, m->now);
+        bool here = !sl_ui_adding_host(m) && i == hosts->selected;
+        char state[120];
+        snprintf(state, sizeof(state), "%s%s%s", host->system, host->system[0] ? " · " : "",
+                 !host->paired ? (online ? "tocá A para vincularla" : "sin vincular, no responde")
+                 : !online     ? "apagada o dormida"
+                 : here        ? "conectada"
+                               : "encendida, lista");
+        rounded(g, (sl_gfx_rect){px, y + 19, 10, 10}, 5,
+                !online        ? (sl_gfx_color){120, 128, 140, 255}
+                : host->paired ? (sl_gfx_color){74, 222, 128, 255}
+                               : (sl_gfx_color){245, 190, 80, 255});
+        const char *name = host->name[0] ? host->name : host->address;
+        draw_text(r, name, px + 24, y + 6, w - 160, 34, 26, online || here ? cal_fg : cal_muted);
+        draw_text(r, state, px + 24, y + 38, w - 130, 28, 20, cal_muted);
+    }
+    rect(g, (sl_gfx_rect){x, 668, w, 1}, (sl_gfx_color){255, 255, 255, 22});
+    caldera_hint(r, "B", "Volver", x + w - 170, 677, false);
+    caldera_hint(r, "A", "Conectar", x + w - 340, 677, false);
+    r->text_alpha = alpha;
+}
 static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
     sl_gfx *g = r->renderer;
     const sl_layout *l = &m->layout;
@@ -1273,8 +1334,13 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
                  h && !sl_host_online(h, m->now) ? (m->caldera_waking ? " · despertando" : " · dormida")
                  : sl_ui_caldera_preparing(m) ? " · abriendo Steam" : "");
         int nw = text_width(r, name, 24);
-        int nx = 1232 - cw - 28 - nw;
+        if (nw > 290)
+            nw = 290;
+        int nx = 1232 - cw - 40 - nw;
         bool online = h && sl_host_online(h, m->now);
+        /* Botón para cambiar de PC: − y el nombre. */
+        rounded(g, (sl_gfx_rect){nx - 78, 16, nw + 96, 44}, 22, (sl_gfx_color){255, 255, 255, 26});
+        badge(r, "−", nx - 73, 21, (sl_gfx_color){232, 238, 244, 255});
         rounded(g, (sl_gfx_rect){nx - 20, 33, 10, 10}, 5,
                 online ? (sl_gfx_color){74, 222, 128, 255} : (sl_gfx_color){120, 128, 140, 255});
         draw_text(r, name, nx, centered_y(r, name, 24, 16, 44, nw + 4), nw + 4, 44, 24, cal_muted);
@@ -1347,13 +1413,6 @@ static void draw_caldera(sl_ui_renderer *r, const sl_ui_model *m) {
             caldera_hint(r, key, c->label, c->x, c->y + 5, m->focus == c->id);
     }
 
-    /* Aviso breve (p. ej. suspender). */
-    if (m->caldera_notice[0] && m->now - m->caldera_notice_at < 3000) {
-        int w = text_width(r, m->caldera_notice, 26) + 56;
-        rounded(g, (sl_gfx_rect){(1280 - w) / 2, 86, w, 56}, 18, (sl_gfx_color){17, 24, 35, 235});
-        draw_text(r, m->caldera_notice, (1280 - w) / 2 + 28,
-                  centered_y(r, m->caldera_notice, 26, 86, 56, w), w, 60, 26, cal_fg);
-    }
     draw_caldera_cfg(r, m);
 }
 static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_snapshot *d,
@@ -1505,6 +1564,8 @@ static void draw_scene(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug_s
     }
     for (int i = 0; i < l->count; ++i) {
         const sl_control *c = &l->controls[i];
+        if (c->id >= SL_CALDERA_PC_ID - 1)
+            continue; /* Van en la hoja de PCs. */
         sl_gfx_rect box = {c->x, c->y, c->w, c->h};
         bool card = c->action == SL_RECENT;
         sl_gfx_rect viewport = {40, SL_CARD_Y - 8, 1200, SL_CARD_HEIGHT + 16}, clip;
@@ -1794,6 +1855,10 @@ void sl_ui_renderer_draw(sl_ui_renderer *r, const sl_ui_model *m, const sl_debug
         }
     }
     draw_scene(r, m, d, true);
+    if (m->page == SL_HOME) {
+        draw_caldera_pcs(r, m);
+        draw_caldera_notice(r, m);
+    }
 }
 void sl_ui_renderer_destroy(sl_ui_renderer *r) {
     if (!r)

@@ -5,7 +5,11 @@ mod linux;
 #[cfg(not(windows))]
 pub use linux::*;
 #[cfg(windows)]
+mod cortina;
+#[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use cortina::cortina;
 #[cfg(windows)]
 pub use windows::*;
 

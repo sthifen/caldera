@@ -18,6 +18,7 @@ Son dos partes:
 
 - Toda la biblioteca en la Switch, con portadas; también instala juegos.
 - Prepara Steam solo cuando abrís Caldera.
+- **−** en la portada: la lista de tus PCs, para conectarte a otra (Windows, Linux). Recuerda la última, y si esa está apagada va sola a la que esté encendida.
 - **− y + juntos** durante el juego: menú con FPS, ajustes y Big Picture.
 - Si cerrás la app o se apaga la Switch, cierra el juego en la PC. Si solo se cortó el WiFi, espera.
 - La PC no se duerme mientras jugás. Desde la Switch podés suspenderla y despertarla.
@@ -29,17 +30,19 @@ Son dos partes:
 |---|---|---|
 | Biblioteca, instalar, cerrar juegos, suspender, menús | ✔ | ✔ |
 | Preparar Steam solo | ✔ | ✔ |
-| El juego no sale en el monitor de la PC | ✔ (gamescope) | Solo con un monitor virtual (experimental) |
+| El juego no sale en el monitor de la PC | ✔ (gamescope) | ✔ El monitor queda en negro |
+| Usar la PC mientras alguien juega en la Switch | ✔ | No |
 | Contador de FPS | MangoHud, o el de Steam | El de Steam |
 | No dormirse con la tapa cerrada | ✔ | Se cambia en las opciones de energía |
 | Enviar la app a la Switch | USB (MTP) | microSD en la PC, o copiar a mano |
 
-Windows no tiene algo como la pantalla virtual de gamescope. Para que el juego no salga en tu
-monitor hay que instalar [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
-y activarlo en **Pantalla**.
+Windows no tiene algo como la pantalla virtual de gamescope: el juego corre en tu escritorio y Steam transmite
+la ventana que esté al frente. Por eso, mientras jugás, Caldera minimiza lo demás y tapa el monitor con una
+cortina negra que no sale en la transmisión. **Ctrl + Alt + C** la quita y la vuelve a poner; se apaga en **Pantalla**.
+También hay soporte experimental para [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver).
 
-> Se usa a diario en Fedora con GNOME y NVIDIA. La versión de Windows es nueva: pasa sus pruebas
-> con Wine, pero todavía no se probó en una PC con Windows real. Tampoco se probó Steam en Flatpak.
+> Se usa a diario en Fedora con GNOME y NVIDIA. En Windows 11 ya funcionaron la biblioteca, el Modo Switch y
+> la transmisión; la cortina integrada (0.2) solo se probó con Wine. Tampoco se probó Steam en Flatpak.
 
 ## Instalar
 
@@ -55,7 +58,7 @@ La primera vez reiniciá Steam, para que acepte órdenes de Caldera.
 **2. Switch.** Copiá `caldera.nro` a `switch/caldera/caldera.nro` en la microSD.
 
 **3. Primera vez.** Abrí Caldera desde hbmenu y aceptá agregarla al menú HOME: desde el álbum no puede
-transmitir. Elegí tu PC y escribí en Steam el código que muestra la Switch. Si ya usabas NSteamLink,
+transmitir. Tocá **−**, elegí tu PC y escribí en Steam el código que muestra la Switch: al vincularla se abre tu biblioteca. Si ya usabas NSteamLink,
 se trae tus PCs y ajustes sola, y las dos apps pueden convivir.
 
 ## Seguridad

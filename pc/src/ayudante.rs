@@ -25,7 +25,7 @@ use crate::ajustes::Ajustes;
 use crate::{decir, fps, plataforma, steam};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,6 +37,9 @@ static PREPARANDO: AtomicBool = AtomicBool::new(false);
 static FALLO: AtomicU64 = AtomicU64::new(0);
 static SESION: AtomicBool = AtomicBool::new(false);
 static CONTACTO: AtomicU64 = AtomicU64::new(0);
+/// Último pedido de la biblioteca desde la Switch, y desde qué dirección llegó.
+static VISTA: AtomicU64 = AtomicU64::new(0);
+static SWITCH: Mutex<Option<Ipv4Addr>> = Mutex::new(None);
 static AJUSTES: Mutex<()> = Mutex::new(());
 static LISTA: Mutex<(u64, Vec<steam::Juego>)> = Mutex::new((0, Vec::new()));
 
@@ -231,6 +234,29 @@ impl Cola {
     }
 }
 
+/// La red que comparte la PC con la Switch.
+fn red() -> plataforma::Red {
+    plataforma::red_hacia(*SWITCH.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Windows: tapar el monitor mientras se juega, o mientras Caldera está abierta en la Switch
+/// con Steam en Big Picture (pregunta cada 20 s). Con un monitor virtual no hace falta.
+#[cfg(windows)]
+fn tapar() -> bool {
+    let sesion = SESION.load(Ordering::SeqCst);
+    let vista = ahora().saturating_sub(VISTA.load(Ordering::SeqCst)) < 45;
+    if !(sesion || vista && (preparando() || plataforma::modo_activo())) {
+        return false;
+    }
+    let p = Ajustes::cargar().pantalla;
+    p.cortina && !(p.monitor_virtual && plataforma::hay_monitor_virtual())
+}
+/// En Linux el juego nunca sale en el monitor.
+#[cfg(not(windows))]
+fn tapar() -> bool {
+    false
+}
+
 fn vigia_sesion(mut cola: Cola) {
     let mut cerrar_en: Option<Instant> = None;
     loop {
@@ -253,6 +279,7 @@ fn vigia_sesion(mut cola: Cola) {
                 _ => {}
             }
         }
+        plataforma::cortina(tapar());
         if cerrar_en.is_some_and(|t| Instant::now() >= t) {
             cerrar_en = None;
             match steam::cerrar_juegos() {
@@ -277,7 +304,7 @@ fn texto_ajustes() -> String {
 
 fn texto_config() -> String {
     let a = Ajustes::cargar();
-    let w = plataforma::wowlan(&plataforma::red()).map_or(-1, |w| w as i32);
+    let w = plataforma::wowlan(&red()).map_or(-1, |w| w as i32);
     format!(
         "close={}\ngrace={}\nwidth={}\nheight={}\nhz={}\nfps={}\nwowlan={w}\npreparing={}\n",
         a.cerrar_al_salir as u8, a.gracia, a.pantalla.ancho, a.pantalla.alto, a.pantalla.hz, fps::encendido() as u8, preparando() as u8
@@ -346,7 +373,7 @@ fn cambiar_config(consulta: &str) -> Result<(), String> {
         fps::poner(v == "1")?;
     }
     if let Some(v) = q.get("wowlan") {
-        plataforma::wowlan_activar(&plataforma::red(), v == "1")?;
+        plataforma::wowlan_activar(&red(), v == "1")?;
     }
     let mut cosas: Vec<String> = q.iter().map(|(k, v)| format!("{k}={v}")).collect();
     cosas.sort();
@@ -412,6 +439,7 @@ fn atender(p: &Pedido, propio: bool) -> Result<Respuesta, String> {
         return Ok(match ruta {
             "/api/library" => {
                 if !propio {
+                    VISTA.store(ahora(), Ordering::SeqCst);
                     CONTACTO.store(ahora() + 180, Ordering::SeqCst); // Caldera pregunta cada 20 s
                     asegurar_modo_switch();
                 }
@@ -428,7 +456,7 @@ fn atender(p: &Pedido, propio: bool) -> Result<Respuesta, String> {
                 env!("CARGO_PKG_VERSION")
             )),
             "/api/info" => {
-                let r = plataforma::red();
+                let r = red();
                 texto(format!("dev={}\nmac={}\nip={}\nbroadcast={}\n", r.dev, r.mac, r.ip, r.broadcast))
             }
             "/api/ping" => texto("caldera\n"),
@@ -497,6 +525,13 @@ fn conexion(mut s: TcpStream) {
     let _ = s.set_write_timeout(Some(Duration::from_secs(15)));
     let Ok(ip) = s.peer_addr().map(|a| a.ip()) else { return };
     let Some(p) = leer_pedido(&mut s) else { return };
+    if let IpAddr::V4(v4) = ip.to_canonical()
+        && !v4.is_loopback()
+        && es_local(ip)
+        && !p.de_web
+    {
+        *SWITCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(v4);
+    }
     let (codigo, tipo, cuerpo) = if !es_local(ip) || p.de_web {
         (403, "text/plain; charset=utf-8", Vec::new())
     } else {
