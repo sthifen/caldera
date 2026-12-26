@@ -13,7 +13,15 @@ concurrency:
 jobs:
   switch:
     runs-on: ubuntu-24.04
-    container: devkitpro/devkita64:20260219
+    # La imagen trae autoridades de certificados viejas: se usan las de la máquina de GitHub.
+    container:
+      image: devkitpro/devkita64:20260219
+      volumes:
+        - /etc/ssl/certs/ca-certificates.crt:/host-ca.crt:ro
+      env:
+        SSL_CERT_FILE: /host-ca.crt
+        CURL_CA_BUNDLE: /host-ca.crt
+        GIT_SSL_CAINFO: /host-ca.crt
     steps:
       - uses: actions/checkout@v4
         with:

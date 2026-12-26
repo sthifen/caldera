@@ -303,7 +303,10 @@ mod pruebas {
             cortina(true);
             e.revisar();
             atender(1500);
-            assert!(!e.falla && e.ventanas.len() == monitores().len() && e.minimizadas == [ajena]);
+            assert!(!e.falla, "Windows no dejó poner la cortina");
+            assert_eq!(e.ventanas.len(), monitores().len());
+            // Puede haber otras ventanas abiertas (en GitHub las hay).
+            assert!(e.minimizadas.contains(&ajena), "no minimizó la ajena: {:?}", e.minimizadas);
             assert!(IsIconic(ajena) != 0 && e.ventanas.iter().all(|&h| IsWindowVisible(h) != 0));
             e.quitada = true; // Ctrl+Alt+C
             e.revisar();
